@@ -43,7 +43,8 @@ async function results(user, picks) {
 
 async function rank(user, s) {
   const t0 = Date.now();
-  const c = await S.candidates(s.filters, s.words, s.window_days);
+  const keys = s.run_keys?.length ? s.run_keys : [s.run_key].filter(Boolean);
+  const c = await S.candidates(s.filters, s.words, s.window_days, keys);
   const cap = s.filters?._cap;
   const picks = c.rows.length ? await S.check(user.id, s.words, c.rows, cap === undefined ? undefined : cap) : [];
   await q(`update searches set results=$2, n=$3, rank_ms=$4, filters = filters || $5 where id=$1`,

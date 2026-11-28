@@ -100,7 +100,7 @@ function renderAlerts(){
 const SRC={win:(()=>{try{return localStorage.getItem('jobimp-swin')||'week'}catch{return'week'}})(),cap:(()=>{try{return localStorage.getItem('jobimp-scap')||'20'}catch{return'20'}})(),seen:new Map(),srcF:'All',sites:[],words:'',id:null,res:[],shown:15,pulling:false,stage:'',left:0,plan:null,note:'',busy:false,recent:null,saved:null,allowed:false,tip:null,ask:null,failed:false};
 const ymd=d=>d?String(d).slice(0,10):'';
 function postedAgo(d){if(!d)return'';const n=daysBetween(ymd(d),localIso(TODAY));return n<=0?'Today':n===1?'Yesterday':n+'d ago'}
-function planChips(p){if(!p)return'';const c=[p.linkedin_keywords,p.city||'Israel',p.max_years!=null?`Up to ${p.max_years} yrs`:'',p.remote_only?'Remote':'',p.posted_days?`Last ${p.posted_days} days`:''].filter(Boolean);
+function planChips(p){if(!p)return'';const c=[...String(p.linkedin_keywords||'').split(/\s+OR\s+/i),p.city||'Israel',p.max_years!=null?`Up to ${p.max_years} yrs`:'',p.remote_only?'Remote':'',p.posted_days?`Last ${p.posted_days} days`:''].filter(Boolean);
   return `<div class="sfil">${c.map(x=>`<span>${esc(x)}</span>`).join('')}${p.meaning?`<span class="m">${esc(p.meaning)}</span>`:''}</div>`}
 function srow(r){
   // Fade in only jobs that appear while the user is looking at this page (a redraw mid-fade keeps going where it was).

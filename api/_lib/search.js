@@ -51,9 +51,9 @@ const SITES = {
     name: 'Drushim',
     actors: [
       { id: 'memo23~drushim-scraper',
-        input: (s, w, n) => ({ query: [s.he, s.en].filter(Boolean), fromDate: new Date(Date.now() - w * 86400e3).toISOString(), includeExtendedMatches: false, maxItems: n }) },
+        input: (s, w, n) => ({ query: [...orParts(s.he), ...orParts(s.en)].slice(0, 6), fromDate: new Date(Date.now() - w * 86400e3).toISOString(), includeExtendedMatches: false, maxItems: n }) },
       { id: 'unfenced-group~drushim-scraper',
-        input: (s, w, n) => ({ searchTerms: [s.he, s.en].filter(Boolean), daysOld: Math.ceil(w), maxResults: n }) },
+        input: (s, w, n) => ({ searchTerms: [...orParts(s.he), ...orParts(s.en)].slice(0, 6), daysOld: Math.ceil(w), maxResults: n }) },
     ],
     map: x => ({ ext: first(x.jobId, x.jobHash, x.id), title: first(x.title, x.fullTitle), co: first(x.companyName, x.company, x.isConfidential ? 'Confidential' : null),
       loc: first(x.addresses?.[0]?.cityEnglish, x.addresses?.[0]?.city, x.primaryCityEn, x.primaryCity, x.cities?.[0]?.cityEn, Array.isArray(x.regions) ? x.regions[0] : x.region),
@@ -67,9 +67,9 @@ const SITES = {
     name: 'AllJobs',
     actors: [
       { id: 'memo23~alljobs-scraper',
-        input: (s, w, n) => ({ searchTerms: [...new Map([s.he, s.en, ...(s.terms || [])].filter(Boolean).map(x => [x.toLowerCase().trim(), x.trim()])).values()].slice(0, 5), postedWithinDays: Math.max(1, Math.ceil(w)), maxItems: n }) },
+        input: (s, w, n) => ({ searchTerms: [...new Map([...orParts(s.he), ...orParts(s.en), ...(s.terms || [])].map(x => [x.toLowerCase().trim(), x.trim()])).values()].slice(0, 5), postedWithinDays: Math.max(1, Math.ceil(w)), maxItems: n }) },
       { id: 'unfenced-group~alljobs-co-il-scraper',
-        input: (s, w, n) => ({ searchQuery: s.he || s.en, daysOld: Math.max(1, Math.ceil(w)), maxResults: n }) },
+        input: (s, w, n) => ({ searchQuery: orParts(s.he)[0] || orParts(s.en)[0], daysOld: Math.max(1, Math.ceil(w)), maxResults: n }) },
     ],
     map: x => ({ ext: first(x.jobId, x.id), title: x.title, co: first(x.company, x.companyName),
       loc: first(x.locality, x.location, Array.isArray(x.locations) ? x.locations[0] : null, x.region),
@@ -79,6 +79,8 @@ const SITES = {
       years: Number.isFinite(+x.experienceMinYears) && x.experienceMinYears !== null && x.experienceMinYears !== '' ? +x.experienceMinYears : null }),
   },
 };
+// "AI Solutions Manager OR GTM Engineer" -> ["AI Solutions Manager", "GTM Engineer"] (LinkedIn takes OR as is; other sites take a list).
+function orParts(x) { return String(x || '').split(/\s+OR\s+/i).map(v => v.trim()).filter(Boolean); }
 const SITE_KEYS = Object.keys(SITES);
 
 /* ---------- tables (kept apart from the main schema, so a vector problem can never break the rest of the app) ---------- */
@@ -100,6 +102,7 @@ alter table search_runs add column if not exists actor text;
 alter table search_runs add column if not exists covered_from timestamptz;
 alter table search_runs add column if not exists window_days numeric;
 alter table search_runs add column if not exists cap int;
+alter table listings add column if not exists last_key text;
 alter table search_runs add column if not exists s jsonb;
 alter table search_runs add column if not exists tried text[];
 create table if not exists searches (
@@ -236,7 +239,7 @@ async function checkPull(key) {
         } catch (e) { await health(r.source, next.id, false, e.message); }
       }
     }
-    const n = await saveListings(r.source, list);
+    const n = await saveListings(r.source, list, key);
     await q(`update search_runs set status='done', done_at=now(), items=$2, cost_usd=$3 where key=$1`, [key, n, cost]);
     // Items came back but none could be read: the scraper's output changed. Count it as a failure so the backup takes over.
     if (list.length && !n) await health(r.source, r.actor, false, `Got ${list.length} items but could not read any (fields changed?)`);
@@ -258,26 +261,26 @@ async function stopPull(key) {
     const d = (await apify(`/actor-runs/${r.run_id}/abort`, { method: 'POST' })).data;
     cost = d?.usageTotalUsd ?? null;
     const items = await apify(`/datasets/${r.dataset_id}/items?clean=true&format=json&limit=${pullN(r.cap) * 2}`);
-    n = await saveListings(r.source, Array.isArray(items) ? items : []);
+    n = await saveListings(r.source, Array.isArray(items) ? items : [], key);
   } catch (e) { O.log('warn', 'apify', `Stop: ${e.message}`, { run: r.run_id }); }
   await q(`update search_runs set status='stopped', done_at=now(), items=$2, cost_usd=$3, error='stopped by user' where key=$1`, [key, n, cost]);
   O.log('info', 'apify', `${SITES[r.source]?.name || r.source} pull stopped by user: "${r.words}", kept ${n} jobs`, { run: r.run_id });
   return { status: 'stopped', items: n };
 }
 
-async function saveListings(src, items) {
+async function saveListings(src, items, key) {
   const site = SITES[src] || SITES.linkedin;
   let n = 0;
   for (const raw of items) {
     let x; try { x = site.map(raw || {}); } catch { continue; }
     const ext = clip(x.ext, 200).trim(), title = clip(x.title, 200).trim(), co = clip(x.co, 120).trim();
     if (!ext || !title || !co) continue;
-    await q(`insert into listings (src, ext_id, title, co, loc, posted, url, apply_url, co_site, co_logo, co_li, seniority, emp_type, remote, applicants, descr, min_years)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
-      on conflict (src, ext_id) do update set last_seen=now(), closed=false, applicants=excluded.applicants, posted=coalesce(listings.posted, excluded.posted),
+    await q(`insert into listings (src, ext_id, title, co, loc, posted, url, apply_url, co_site, co_logo, co_li, seniority, emp_type, remote, applicants, descr, min_years, last_key)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+      on conflict (src, ext_id) do update set last_seen=now(), closed=false, last_key=coalesce(excluded.last_key, listings.last_key), applicants=excluded.applicants, posted=coalesce(listings.posted, excluded.posted),
         apply_url=coalesce(excluded.apply_url, listings.apply_url), co_site=coalesce(excluded.co_site, listings.co_site)`,
       [src, ext, title, co, clip(x.loc, 160) || null, x.posted || null, x.url, x.apply || null, x.site || null, x.logo || null, x.li || null,
-        clip(x.seniority, 60) || null, clip(x.emp, 60) || null, x.remote ?? null, clip(x.applicants, 40) || null, clip(x.descr, 12000), x.years ?? null]);
+        clip(x.seniority, 60) || null, clip(x.emp, 60) || null, x.remote ?? null, clip(x.applicants, 40) || null, clip(x.descr, 12000), x.years ?? null, key || null]);
     n++;
   }
   return n;
@@ -389,8 +392,8 @@ const Pick = z.object({ picks: z.array(z.object({ id: z.number().int(), why: z.s
 const SEARCH_PROMPT = `You are the search agent inside JobImp, a job search app for Israel. You do two jobs.
 
 Job 1 (when given <user_search>): turn the user's words (English or Hebrew) into a search plan.
-- linkedin_keywords: the job title to type into a job site search, in English, short (e.g. "Product Manager"). Never add years or skills here.
-- hebrew_keywords: the same job title the way Israeli job sites (Drushim, AllJobs) write it in Hebrew, short (e.g. "מנהל מוצר"). "" if there is no common Hebrew title.
+- linkedin_keywords: the job title to type into a job site search, in English, short (e.g. "Product Manager"). Never add years or skills here. If the user names 2 or 3 different roles, join them with " OR " (e.g. "AI Solutions Manager OR GTM Engineer").
+- hebrew_keywords: the same job title(s) the way Israeli job sites (Drushim, AllJobs) write them in Hebrew, short, joined with " OR " the same way (e.g. "מנהל מוצר"). "" if there is no common Hebrew title.
 - title_words: 2 to 8 title words or variants that a matching job title would contain, English and Hebrew (e.g. ["product manager", "product owner", "מנהל מוצר", "מנהלת מוצר"]).
 - city: an Israeli city if the user named one (English, e.g. "Tel Aviv"), else "".
 - max_years: if the user can only offer a number of years (e.g. "up to 2 years", "junior", "entry level" = 1, "no experience" = 0), that number; else null.
@@ -398,9 +401,10 @@ Job 1 (when given <user_search>): turn the user's words (English or Hebrew) into
 - posted_days: if the user asked for recent jobs (e.g. "this week" = 7), the days; else null.
 - meaning: one English sentence with everything else the user cares about (background, skills, industry, company type), e.g. "jobs that give an advantage to a customer success background". "" if nothing else.
 
-Job 2 (when given <user_search> and <jobs>): check each job against the user's words, strictly. Keep only jobs that truly fit. Order best first.
-For each kept job write why: a short plain reason (max 12 words) that names the matching fact, e.g. "Asks 1-2 years; customer success is an advantage".
-Drop jobs that clearly ask for more years than the user has, or are a different kind of role.`;
+Job 2 (when given <user_search> and <jobs>): check each job against the user's words. Order best first.
+Keep jobs that fit, and also close ones: the same kind of work under another title (e.g. "Solutions Engineer" for "Solutions Manager", "Customer Success Manager" with AI for an AI CS role). Put close ones after the good fits.
+For each kept job write why: a short plain reason (max 12 words) that names the matching fact, e.g. "Asks 1-2 years; customer success is an advantage". For a close one, start with "Close:" and say what differs.
+Drop only jobs that are clearly a different kind of work, or clearly ask for more years than the user has.`;
 const SEARCH_DEF = { name: 'Search agent', job: 'Turns the user\'s search words into filters and a meaning search, then checks the top jobs one by one and explains why each fits.',
   kind: 'AI task (plan + check)', tools: [], prompt: SEARCH_PROMPT, model: 'claude-opus-5-5', effort: 'low', max_tokens: 6000 };
 
@@ -419,7 +423,7 @@ async function agentCall(uid, label, content, schema, meta) {
 const plan = (uid, words) => agentCall(uid, words, `<user_search>${clip(words, 500)}</user_search>\nDo job 1.`, Plan, { step: 'plan' });
 
 // Filters (hard facts) + meaning (vectors, HNSW) -> up to 120 candidates.
-async function candidates(p, words, windowDays) {
+async function candidates(p, words, windowDays, keys) {
   const where = [`not l.closed`, `l.country = 'IL'`], args = [];
   const add = v => { args.push(v); return '$' + args.length; };
   if (p.max_years != null) where.push(`(l.min_years is null or l.min_years <= ${add(p.max_years)})`);
@@ -440,11 +444,21 @@ async function candidates(p, words, windowDays) {
     const t0 = Date.now(); const { rows } = await q(sql, args);
     // Jobs not embedded yet still count, by title.
     const { rows: fresh } = await q(`select l.*, null::float as dist, true as title_hit from listings l where not l.embedded and ${titleHit} and ${where.join(' and ')} order by l.posted desc nulls last limit 40`, args.slice(0, args.length - 1));
-    return { rows: [...rows, ...fresh.filter(f => !rows.some(r => r.id === f.id))], ms: Date.now() - t0, how: 'vector' };
+    return { rows: await withOurs([...rows, ...fresh.filter(f => !rows.some(r => r.id === f.id))], keys, where, titleHit, args.slice(0, args.length - 1)), ms: Date.now() - t0, how: 'vector' };
   }
   const t0 = Date.now();
   const { rows } = await q(`select l.*, null::float as dist, true as title_hit from listings l where ${titleHit} and ${where.join(' and ')} order by l.posted desc nulls last limit 120`, args);
-  return { rows, ms: Date.now() - t0, how: 'words' };
+  return { rows: await withOurs(rows, keys, where, titleHit, args), ms: Date.now() - t0, how: 'words' };
+}
+
+// The jobs the sites sent for this very search always get checked, first (they matched the site's own search),
+// even when their titles use other words or the vector service is down.
+async function withOurs(rows, keys, where, titleHit, args) {
+  if (!keys?.length) return rows;
+  const k = '$' + (args.length + 1);
+  const { rows: ours } = await q(`select l.*, null::float as dist, ${titleHit} as title_hit from listings l where l.last_key = any(${k}::text[]) and ${where.join(' and ')} order by l.posted desc nulls last limit 100`, [...args, keys]);
+  const mine = new Set(ours.map(o => +o.id));
+  return [...rows.filter(r => mine.has(+r.id)), ...ours.filter(o => !rows.some(r => +r.id === +o.id)), ...rows.filter(r => !mine.has(+r.id))];
 }
 
 async function check(uid, words, rows, cap) {
