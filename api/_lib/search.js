@@ -1,0 +1,306 @@
+// Job search: LinkedIn jobs from Apify (only when a user searches, never on a timer), saved in our database,
+// read once by AI (years, must-haves, advantages), turned into vectors (Voyage AI, pgvector + HNSW),
+// then ranked by meaning and checked one by one by the search agent.
+// Needs APIFY_TOKEN (LinkedIn), VOYAGE_API_KEY (vectors, optional: without it we match by words), ANTHROPIC_API_KEY.
+const { z } = require('zod');
+const { q, err } = require('./db');
+const O = require('./obs');
+
+const ACTOR = process.env.APIFY_ACTOR || 'curious_coder~linkedin-jobs-scraper';
+const APIFY = 'https://api.apify.com/v2';
+const DIM = 1024;                       // voyage-3.5-lite vector size
+const FRESH_H = 24;                     // a search pulled less than 24h ago is not pulled again
+const PULL_MAX = 100;                   // jobs per Apify run
+const RUN_MAX_USD = 0.5;                // hard spend cap per Apify run
+const RESULTS = 50;                     // results per search
+const clip = (s, n) => { s = s == null ? '' : String(s); return s.length > n ? s.slice(0, n) + '…' : s; };
+const has = k => !!String(process.env[k] || '').trim();
+const tok = k => String(process.env[k] || '').trim(); // env.js removes invisible characters
+
+/* ---------- tables (kept apart from the main schema, so a vector problem can never break the rest of the app) ---------- */
+let ready = null, vec = false;
+const SCHEMA = `
+create table if not exists listings (
+  id bigserial primary key, src text not null, ext_id text not null,
+  title text not null, co text not null, loc text, country text not null default 'IL', posted date,
+  url text, apply_url text, co_site text, co_logo text, co_li text, seniority text, emp_type text, remote boolean,
+  applicants text, descr text, min_years int, facts jsonb, enriched_at timestamptz, embedded boolean not null default false,
+  first_seen timestamptz not null default now(), last_seen timestamptz not null default now(), closed boolean not null default false,
+  unique (src, ext_id));
+create index if not exists listings_posted on listings (country, posted desc);
+create table if not exists search_runs (
+  key text primary key, words text, location text, run_id text, dataset_id text, status text not null,
+  started_at timestamptz not null default now(), done_at timestamptz, items int, cost_usd numeric, error text);
+create table if not exists searches (
+  id bigserial primary key, at timestamptz not null default now(), user_id text, words text not null, filters jsonb,
+  run_key text, pulled boolean not null default false, status text not null default 'done', results jsonb, n int, ms int, rank_ms int, error text);
+create index if not exists searches_at on searches (at desc);
+create index if not exists searches_user on searches (user_id, id desc);
+create table if not exists listing_actions (
+  user_id text not null, listing_id bigint not null, kind text not null, at timestamptz not null default now(),
+  primary key (user_id, listing_id, kind));
+create table if not exists saved_searches (
+  id bigserial primary key, user_id text not null, words text not null, every text not null default 'daily',
+  enabled boolean not null default false, created_at timestamptz not null default now());`;
+const VEC = `
+create extension if not exists vector;
+alter table listings add column if not exists emb vector(${DIM});
+create table if not exists listing_chunks (id bigserial primary key, listing_id bigint not null references listings(id) on delete cascade, kind text not null, text text not null, emb vector(${DIM}));
+create index if not exists listings_emb_hnsw on listings using hnsw (emb vector_cosine_ops);
+create index if not exists listing_chunks_emb_hnsw on listing_chunks using hnsw (emb vector_cosine_ops);
+create index if not exists listing_chunks_listing on listing_chunks (listing_id);`;
+async function init() {
+  if (!ready) ready = (async () => {
+    await q(SCHEMA);
+    try { await q(VEC); vec = true; } catch (e) { vec = false; O.log('error', 'search', `Vector setup failed: ${e.message}`); }
+  })().catch(e => { ready = null; throw e; });
+  await ready;
+}
+
+/* ---------- Apify (LinkedIn public job pages, no user login) ---------- */
+async function apify(path, opt = {}) {
+  if (!has('APIFY_TOKEN')) throw err(503, 'LinkedIn search is not set up yet (APIFY_TOKEN).');
+  const t0 = Date.now();
+  let r, ok = false;
+  try {
+    r = await fetch(APIFY + path, { ...opt, headers: { Authorization: `Bearer ${tok('APIFY_TOKEN')}`, 'Content-Type': 'application/json', ...(opt.headers || {}) } });
+    ok = r.ok;
+  } finally { O.count('apify', '', ok, Date.now() - t0); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { const m = d?.error?.message || `Apify error ${r.status}`; O.log('error', 'apify', m, { path: path.split('?')[0], status: r.status }); throw err(502, 'LinkedIn search failed: ' + m); }
+  return d;
+}
+const runKey = (words, location) => `linkedin|${String(words).toLowerCase().replace(/\s+/g, ' ').trim()}|${String(location).toLowerCase().trim()}`;
+
+// Starts a pull unless the same search was pulled (or is being pulled) in the last 24 hours.
+async function startPull(words, location) {
+  const key = runKey(words, location);
+  const { rows: [old] } = await q(`select * from search_runs where key=$1`, [key]);
+  if (old && ((old.status === 'running') && Date.now() - new Date(old.started_at) < 10 * 60e3 || (old.status === 'done' && Date.now() - new Date(old.done_at) < FRESH_H * 3600e3)))
+    return { key, started: false, status: old.status };
+  // Old jobs stay saved. Ask only for jobs posted since the last pull (LinkedIn has fixed windows: day, week, month).
+  const since = old?.done_at && old.status === 'done' ? Date.now() - new Date(old.done_at) : Infinity;
+  const datePosted = since < 6.5 * 86400e3 ? 'pastWeek' : 'pastMonth';
+  const input = { keywords: words, location, datePosted, scrapeCompany: true, limitPerSource: PULL_MAX };
+  const d = await apify(`/acts/${ACTOR}/runs?maxItems=${PULL_MAX}&maxTotalChargeUsd=${RUN_MAX_USD}`, { method: 'POST', body: JSON.stringify(input) });
+  await q(`insert into search_runs (key, words, location, run_id, dataset_id, status, started_at, done_at, items, cost_usd, error) values ($1,$2,$3,$4,$5,'running',now(),null,null,null,null)
+    on conflict (key) do update set run_id=$4, dataset_id=$5, status='running', started_at=now(), done_at=null, items=null, error=null`, [key, words, location, d.data.id, d.data.defaultDatasetId]);
+  O.log('info', 'apify', `LinkedIn pull started: "${words}" in ${location} (${datePosted})`, { run: d.data.id });
+  return { key, started: true, status: 'running' };
+}
+
+// Checks a running pull. When it is done, saves its jobs. Safe to call many times.
+async function checkPull(key) {
+  const { rows: [r] } = await q(`select * from search_runs where key=$1`, [key]);
+  if (!r) return { status: 'none' };
+  if (r.status !== 'running') return { status: r.status, items: r.items };
+  const d = (await apify(`/actor-runs/${r.run_id}`)).data;
+  const cost = d.usageTotalUsd ?? null;
+  if (['READY', 'RUNNING'].includes(d.status)) return { status: 'running', since: r.started_at };
+  if (d.status !== 'SUCCEEDED') {
+    await q(`update search_runs set status='failed', done_at=now(), cost_usd=$2, error=$3 where key=$1`, [key, cost, d.status]);
+    O.log('error', 'apify', `LinkedIn pull ${d.status}: "${r.words}"`, { run: r.run_id });
+    return { status: 'failed' };
+  }
+  // Only one request saves the jobs.
+  const { rowCount } = await q(`update search_runs set status='saving' where key=$1 and status='running'`, [key]);
+  if (!rowCount) return { status: 'saving' };
+  try {
+    const items = await apify(`/datasets/${r.dataset_id}/items?clean=true&format=json&limit=${PULL_MAX * 2}`);
+    const n = await saveListings(Array.isArray(items) ? items : []);
+    await q(`update search_runs set status='done', done_at=now(), items=$2, cost_usd=$3 where key=$1`, [key, n, cost]);
+    O.log('info', 'apify', `LinkedIn pull done: "${r.words}", ${n} jobs, $${cost ?? '?'}`, { run: r.run_id });
+    return { status: 'done', items: n };
+  } catch (e) { await q(`update search_runs set status='running' where key=$1`, [key]); throw e; }
+}
+
+const day = v => { const s = String(v || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null; };
+const link = v => { const s = String(v || '').trim(); return /^https?:\/\/\S+$/i.test(s) ? s.slice(0, 1000) : null; };
+async function saveListings(items) {
+  let n = 0;
+  for (const x of items) {
+    const ext = String(x.id || x.jobId || '').trim() || String(x.link || '').match(/(\d{8,})/)?.[1];
+    const title = clip(x.title, 200).trim(), co = clip(x.companyName, 120).trim();
+    if (!ext || !title || !co) continue;
+    const apply = link(x.applyUrl), li = link(x.link);
+    await q(`insert into listings (src, ext_id, title, co, loc, posted, url, apply_url, co_site, co_logo, co_li, seniority, emp_type, remote, applicants, descr)
+      values ('linkedin',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+      on conflict (src, ext_id) do update set last_seen=now(), closed=false, applicants=excluded.applicants,
+        apply_url=coalesce(excluded.apply_url, listings.apply_url), co_site=coalesce(excluded.co_site, listings.co_site)`,
+      [ext, title, co, clip(x.location, 160), day(x.postedAt), li, apply && apply !== li && !/linkedin\.com/i.test(apply) ? apply : null,
+        link(x.companyWebsite), link(x.companyLogo), link(x.companyLinkedinUrl), clip(x.seniorityLevel, 60) || null, clip(x.employmentType, 60) || null,
+        x.workRemoteAllowed == null ? (/remote/i.test(JSON.stringify(x.workplaceTypes || '')) || null) : !!x.workRemoteAllowed,
+        clip(x.applicantsCount, 40) || null, clip(x.descriptionText || String(x.descriptionHtml || '').replace(/<[^>]+>/g, ' '), 12000)]);
+    n++;
+  }
+  return n;
+}
+
+/* ---------- AI: read each job once (years, must-haves, advantages, short summary) ---------- */
+let client = null;
+const claude = () => { if (!client) { const Anthropic = require('@anthropic-ai/sdk'); client = new Anthropic(); } return client; };
+const { zodOutputFormat } = (() => { try { return require('@anthropic-ai/sdk/helpers/zod'); } catch { return {}; } })();
+
+const Facts = z.object({ jobs: z.array(z.object({
+  id: z.number().int(),
+  min_years: z.number().int().nullable(),
+  must: z.array(z.string()),
+  advantages: z.array(z.string()),
+  summary: z.string(),
+  city: z.string(),
+})) });
+const READER = `You read job posts and pull out plain facts. For each job return:
+- min_years: the smallest number of years of experience the post asks for (e.g. "3+ years" -> 3, "2-4 years" -> 2). null if it does not say.
+- must: the requirements, one short line each (max 10), in English.
+- advantages: the "advantage", "nice to have", "bonus" or "preferred" lines, one short line each, in English. [] if none.
+- summary: what the job is, in one plain English sentence (max 25 words).
+- city: the city of the job in English (e.g. "Tel Aviv"), or "" if unclear.
+Return one entry per job, with the same id. Use only what the post says.`;
+const READER_DEF = { name: 'Job reader (search)', job: 'Reads each new job post once and pulls out years of experience, must-haves, advantages and a one-line summary.',
+  kind: 'Single AI task (no tools)', tools: [], prompt: READER, model: 'claude-haiku-5-5', effort: 'low', max_tokens: 8000 };
+
+async function readJobs(rows) {
+  const cfg = await O.agentConfig('job_reader', READER_DEF);
+  const input = rows.map(r => `<job id="${r.id}">\nTitle: ${r.title}\nCompany: ${r.co}\nLocation: ${r.loc || ''}\n${clip(r.descr, 5000)}\n</job>`).join('\n\n');
+  const t0 = Date.now();
+  let r;
+  try {
+    r = await claude().messages.parse({ model: cfg.model, max_tokens: cfg.max_tokens, system: cfg.prompt,
+      output_config: { effort: cfg.effort, format: zodOutputFormat(Facts) }, messages: [{ role: 'user', content: input }] });
+  } catch (e) { await O.logAI({ agent: 'job_reader', cfg, ms: Date.now() - t0, ok: false, error: e.message, input: rows.map(x => `${x.id}. ${x.title} | ${x.co}`).join('\n') }); throw e; }
+  await O.logAI({ agent: 'job_reader', cfg, usage: r.usage, ms: Date.now() - t0, input: rows.map(x => `${x.id}. ${x.title} | ${x.co}`).join('\n'),
+    output: r.parsed_output ? JSON.stringify(r.parsed_output.jobs).slice(0, 20000) : `(no answer: ${r.stop_reason})`, meta: { jobs: rows.length } });
+  return r.parsed_output?.jobs || [];
+}
+
+/* ---------- vectors (Voyage AI) ---------- */
+async function embed(texts, type) {
+  if (!texts.length) return [];
+  const t0 = Date.now();
+  let r, ok = false;
+  try {
+    r = await fetch('https://api.voyageai.com/v1/embeddings', { method: 'POST', headers: { Authorization: `Bearer ${tok('VOYAGE_API_KEY')}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input: texts.map(t => clip(t, 6000)), model: 'voyage-3.5-lite', input_type: type, output_dimension: DIM }) });
+    ok = r.ok;
+  } finally { O.count('voyage', '', ok, Date.now() - t0); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { O.log('error', 'voyage', `Embedding failed: ${d.detail || r.status}`); throw err(502, 'Vector search failed.'); }
+  return d.data.sort((a, b) => a.index - b.index).map(x => x.embedding);
+}
+const vtxt = v => '[' + v.map(x => +x.toFixed(6)).join(',') + ']';
+
+// Reads and embeds jobs that are not done yet. A few at a time, so each request stays short.
+async function enrich(limit = 40) {
+  if (!require('./ai').hasKey()) return 0;
+  const { rows } = await q(`select id, title, co, loc, descr from listings where enriched_at is null order by id desc limit $1`, [limit]);
+  if (rows.length) {
+    const parts = []; for (let i = 0; i < rows.length; i += 10) parts.push(rows.slice(i, i + 10));
+    const out = (await Promise.all(parts.map(p => readJobs(p).catch(() => [])))).flat();
+    const by = new Map(out.map(f => [f.id, f]));
+    for (const r of rows) {
+      const f = by.get(+r.id);
+      await q(`update listings set facts=$2, min_years=$3, enriched_at=now() where id=$1`,
+        [r.id, f ? JSON.stringify({ must: f.must.slice(0, 10), advantages: f.advantages.slice(0, 10), summary: f.summary, city: f.city }) : JSON.stringify({}), f?.min_years ?? null]);
+    }
+  }
+  if (!vec || !has('VOYAGE_API_KEY')) return rows.length;
+  const { rows: todo } = await q(`select id, title, co, facts from listings where enriched_at is not null and not embedded order by id desc limit 60`);
+  if (!todo.length) return rows.length;
+  // Each job is cut into parts, each with its own vector: the job itself, its must-haves, its advantages.
+  const chunks = [];
+  for (const l of todo) {
+    const f = l.facts || {};
+    chunks.push({ id: l.id, kind: 'job', text: `${l.title} at ${l.co}. ${f.summary || ''}` });
+    if (f.must?.length) chunks.push({ id: l.id, kind: 'must', text: `${l.title}. Requirements: ${f.must.join('; ')}` });
+    if (f.advantages?.length) chunks.push({ id: l.id, kind: 'advantages', text: `${l.title}. Advantages: ${f.advantages.join('; ')}` });
+  }
+  const vs = await embed(chunks.map(c => c.text), 'document');
+  for (let i = 0; i < chunks.length; i++) {
+    const c = chunks[i];
+    if (c.kind === 'job') await q(`update listings set emb=$2::vector where id=$1`, [c.id, vtxt(vs[i])]);
+    await q(`insert into listing_chunks (listing_id, kind, text, emb) values ($1,$2,$3,$4::vector)`, [c.id, c.kind, clip(c.text, 2000), vtxt(vs[i])]);
+  }
+  await q(`update listings set embedded=true where id = any($1::bigint[])`, [todo.map(l => l.id)]);
+  return rows.length + todo.length;
+}
+
+/* ---------- the search agent ---------- */
+const Plan = z.object({
+  linkedin_keywords: z.string(),
+  title_words: z.array(z.string()),
+  city: z.string(),
+  max_years: z.number().int().nullable(),
+  remote_only: z.boolean(),
+  posted_days: z.number().int().nullable(),
+  meaning: z.string(),
+});
+const Pick = z.object({ picks: z.array(z.object({ id: z.number().int(), why: z.string() })) });
+const SEARCH_PROMPT = `You are the search agent inside JobImp, a job search app for Israel. You do two jobs.
+
+Job 1 (when given <user_search>): turn the user's words (English or Hebrew) into a search plan.
+- linkedin_keywords: the job title to type into LinkedIn search, in English, short (e.g. "Product Manager"). Never add years or skills here.
+- title_words: 2 to 6 English title words or variants that a matching job title would contain (e.g. ["product manager", "product owner", "pm"]).
+- city: an Israeli city if the user named one (English, e.g. "Tel Aviv"), else "".
+- max_years: if the user can only offer a number of years (e.g. "up to 2 years", "junior", "entry level" = 1, "no experience" = 0), that number; else null.
+- remote_only: true only if the user asked for remote.
+- posted_days: if the user asked for recent jobs (e.g. "this week" = 7), the days; else null.
+- meaning: one English sentence with everything else the user cares about (background, skills, industry, company type), e.g. "jobs that give an advantage to a customer success background". "" if nothing else.
+
+Job 2 (when given <user_search> and <jobs>): check each job against the user's words, strictly. Keep only jobs that truly fit. Order best first.
+For each kept job write why: a short plain reason (max 12 words) that names the matching fact, e.g. "Asks 1-2 years; customer success is an advantage".
+Drop jobs that clearly ask for more years than the user has, or are a different kind of role.`;
+const SEARCH_DEF = { name: 'Search agent', job: 'Turns the user\'s search words into filters and a meaning search, then checks the top jobs one by one and explains why each fits.',
+  kind: 'AI task (plan + check)', tools: [], prompt: SEARCH_PROMPT, model: 'claude-opus-5-5', effort: 'low', max_tokens: 6000 };
+
+async function agentCall(uid, label, content, schema, meta) {
+  const cfg = await O.agentConfig('search_agent', SEARCH_DEF, uid);
+  const t0 = Date.now();
+  let r;
+  try {
+    r = await claude().messages.parse({ model: cfg.model, max_tokens: cfg.max_tokens, system: cfg.prompt,
+      output_config: { effort: cfg.effort, format: zodOutputFormat(schema) }, messages: [{ role: 'user', content }] });
+  } catch (e) { await O.logAI({ agent: 'search_agent', cfg, uid, ms: Date.now() - t0, ok: false, error: e.message, input: label }); throw e; }
+  await O.logAI({ agent: 'search_agent', cfg, uid, usage: r.usage, ms: Date.now() - t0, input: label, output: r.parsed_output ? JSON.stringify(r.parsed_output).slice(0, 20000) : `(no answer: ${r.stop_reason})`, meta });
+  if (!r.parsed_output) throw err(502, 'The search agent could not read that. Try other words.');
+  return r.parsed_output;
+}
+const plan = (uid, words) => agentCall(uid, words, `<user_search>${clip(words, 500)}</user_search>\nDo job 1.`, Plan, { step: 'plan' });
+
+// Filters (hard facts) + meaning (vectors, HNSW) -> up to 120 candidates.
+async function candidates(p, words) {
+  const where = [`not l.closed`, `l.country = 'IL'`], args = [];
+  const add = v => { args.push(v); return '$' + args.length; };
+  if (p.max_years != null) where.push(`(l.min_years is null or l.min_years <= ${add(p.max_years)})`);
+  if (p.city) where.push(`(l.loc ilike ${add('%' + p.city + '%')} or l.facts->>'city' ilike ${add('%' + p.city + '%')})`);
+  if (p.remote_only) where.push(`l.remote is true`);
+  where.push(`(l.posted is null or l.posted >= current_date - ${add(Math.min(60, Math.max(1, p.posted_days || 45)))}::int)`);
+  const titles = (p.title_words.length ? p.title_words : [p.linkedin_keywords]).map(t => t.toLowerCase().trim()).filter(Boolean);
+  const titleHit = `(${titles.map(t => `l.title ilike ${add('%' + t + '%')}`).join(' or ') || 'false'})`;
+  if (vec && has('VOYAGE_API_KEY')) {
+    const [qv] = await embed([[words, p.meaning].filter(Boolean).join('. ')], 'query');
+    const qa = add(vtxt(qv));
+    // HNSW finds the nearest parts fast; a matching title gets a small boost.
+    const sql = `with near as (
+        select c.listing_id, min(c.emb <=> ${qa}::vector) as dist from (select listing_id, emb from listing_chunks order by emb <=> ${qa}::vector limit 600) c group by c.listing_id)
+      select l.*, n.dist, ${titleHit} as title_hit from near n join listings l on l.id = n.listing_id
+      where ${where.join(' and ')} order by n.dist - case when ${titleHit} then 0.08 else 0 end limit 120`;
+    const t0 = Date.now(); const { rows } = await q(sql, args);
+    // Jobs not embedded yet still count, by title.
+    const { rows: fresh } = await q(`select l.*, null::float as dist, true as title_hit from listings l where not l.embedded and ${titleHit} and ${where.join(' and ')} order by l.posted desc nulls last limit 40`, args.slice(0, args.length - 1));
+    return { rows: [...rows, ...fresh.filter(f => !rows.some(r => r.id === f.id))], ms: Date.now() - t0, how: 'vector' };
+  }
+  const t0 = Date.now();
+  const { rows } = await q(`select l.*, null::float as dist, true as title_hit from listings l where ${titleHit} and ${where.join(' and ')} order by l.posted desc nulls last limit 120`, args);
+  return { rows, ms: Date.now() - t0, how: 'words' };
+}
+
+async function check(uid, words, rows) {
+  if (!rows.length) return [];
+  const top = rows.slice(0, 60);
+  const list = top.map(l => { const f = l.facts || {}; return `<job id="${l.id}">${l.title} | ${l.co} | ${l.loc || ''}${l.min_years != null ? ` | min ${l.min_years} years` : ''}${f.summary ? `\nSummary: ${f.summary}` : ''}${f.must?.length ? `\nMust: ${f.must.join('; ')}` : ''}${f.advantages?.length ? `\nAdvantages: ${f.advantages.join('; ')}` : ''}${!l.facts ? `\n${clip(l.descr, 600)}` : ''}</job>`; }).join('\n');
+  const out = await agentCall(uid, `${words}  (checking ${top.length} jobs)`, `<user_search>${clip(words, 500)}</user_search>\n<jobs>\n${list}\n</jobs>\nDo job 2.`, Pick, { step: 'check', jobs: top.length });
+  const ids = new Set(top.map(l => +l.id));
+  return out.picks.filter(p => ids.has(p.id)).slice(0, RESULTS);
+}
+
+module.exports = { init, startPull, checkPull, enrich, plan, candidates, check, runKey, ACTOR, RESULTS, has, isVec: () => vec };

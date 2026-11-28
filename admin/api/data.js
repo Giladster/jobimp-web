@@ -22,7 +22,8 @@ const SOURCES = [
   { key: 'calendar_push', name: 'Calendar push', what: 'Google pings the app when an event changes', status: 'live', incoming: true },
   { key: 'claude', name: 'Claude API (Anthropic)', what: 'All 3 AI parts: Agent chat, email reader, steps builder', status: 'live' },
   { key: 'db', name: 'Database (Neon Postgres)', what: 'Users, jobs, logs', status: 'live' },
-  { key: 'linkedin', name: 'LinkedIn (guest job pages)', what: 'Job listings for search', status: 'planned' },
+  { key: 'apify', name: 'LinkedIn via Apify', what: 'LinkedIn public job pages (no user login). Runs only when a user searches', status: 'live' },
+  { key: 'voyage', name: 'Voyage AI (embeddings)', what: 'Turns jobs and searches into vectors for the meaning search', status: 'live' },
   { key: 'greenhouse', name: 'Greenhouse / Lever / Ashby / Comeet', what: 'Company career pages (free job APIs)', status: 'planned' },
   { key: 'drushim', name: 'Drushim / AllJobs', what: 'Israeli job sites', status: 'planned' },
 ];
@@ -251,6 +252,28 @@ const OPS = {
     const { rows: daily } = await q(`select day, source, sum(n) n, sum(errors) errors from api_calls where day > ${TODAY} - 14 group by 1, 2 order by 1`);
     const by = Object.fromEntries(rows.map(r => [r.source, r]));
     return { sources: SOURCES.map(s => ({ ...s, ...(by[s.key] || {}) })), daily };
+  },
+
+  /* ---------- Job search: every search (words -> the agent's filters -> results), LinkedIn pulls and their cost ---------- */
+  async searches(b) {
+    const has = (await q(`select to_regclass('public.searches') is not null as ok`)).rows[0].ok;
+    if (!has) return { ready: false };
+    const limit = int(b.limit, 50, 1, 200);
+    const { rows: [n] } = await q(`select
+      (select count(*) from searches where at > now() - interval '7 days') searches7,
+      (select count(*) from searches where pulled and at > now() - interval '7 days') pulls7,
+      (select coalesce(sum(cost_usd), 0) from search_runs where started_at > now() - interval '30 days') apify30,
+      (select coalesce(sum(items), 0) from search_runs where started_at > now() - interval '30 days') pulled30,
+      (select count(*) from listings) jobs, (select count(*) from listings where embedded) embedded,
+      (select avg(ms)::int from searches where at > now() - interval '7 days') ms7,
+      (select avg((filters->>'_db_ms')::int)::int from searches where at > now() - interval '7 days') dbms7,
+      (select count(*) from listing_actions where kind = 'applied' and at > now() - interval '30 days') applied30,
+      (select count(*) from pg_indexes where indexdef ilike '%hnsw%' and tablename in ('listings', 'listing_chunks')) hnsw`);
+    const { rows } = await q(`select s.id, s.at, s.words, s.filters, s.pulled, s.status, s.n, s.ms, s.rank_ms, u.google_email as email, u.name,
+        (select string_agg(l.title || ' · ' || l.co, ' | ' order by x.ord) from jsonb_array_elements(coalesce(s.results, '[]')) with ordinality x(e, ord) join listings l on l.id = (x.e->>'id')::bigint where x.ord <= 3) top
+      from searches s left join users u on u.id = s.user_id order by s.id desc limit $1`, [limit]);
+    const { rows: runs } = await q(`select key, words, location, status, items, cost_usd, started_at, done_at, error from search_runs order by started_at desc limit 30`);
+    return { ready: true, n, rows, runs };
   },
 
   /* ---------- Gmail & Calendar ---------- */

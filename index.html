@@ -562,6 +562,33 @@ button.sd.on:not(.cur) .d{outline:2px solid rgba(237,237,239,.6);outline-offset:
 .edf .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}@media (max-width:480px){.edf .two{grid-template-columns:1fr}}
 .edf .hint{font-size:12.6px;color:var(--faint)}
 .link.danger{color:var(--s-closed);align-self:flex-start;font-size:14px}
+
+/* search */
+.sbox{display:flex;gap:10px;margin:0 0 14px}
+.sbox input{flex:1;min-width:0;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:0 14px;font:inherit;font-size:15.5px}
+.sbox input::placeholder{color:var(--faint)}
+.sbox .pbtn{height:44px}
+.srec{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.srec .chip{height:30px;font-size:13.2px}
+.sfil{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}.sfil span{font-size:12.6px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:2px 8px}.sfil .m{border-style:dashed}
+.sbusy{display:flex;align-items:center;justify-content:flex-start;text-align:left;gap:10px;font-size:14px;color:var(--muted);margin:6px 0 12px}
+.sspin{width:14px;height:14px;border-radius:50%;border:1.6px solid var(--line);border-top-color:var(--accent);animation:spin .9s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.slbl{margin-top:8px}
+.sres{align-items:flex-start}.sres .av{margin-top:2px;object-fit:cover}
+.swhy{font-size:13.8px;color:var(--accent);margin-top:5px;opacity:.9}
+.sfaint{color:var(--faint)}
+.slinks{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:10px}
+.slinks a{text-decoration:none}
+.pbtn.sm{padding:6px 12px;font-size:13.8px;border-radius:8px}
+.link.sm{font-size:13.8px}
+.sapw{display:inline-flex;align-items:center;gap:6px}
+.sq{width:20px;height:20px;border-radius:50%;border:1px solid var(--line);color:var(--faint);font-size:12px;display:grid;place-items:center}
+.sq:hover{color:var(--ink)}
+.stip{font-size:13.2px;color:var(--muted);background:var(--surface);border-radius:10px;padding:10px 12px;margin-top:10px;max-width:460px}
+.smore{display:block;margin:16px auto 0}
+.ssv{margin-top:28px}.ssvl{margin-top:8px}.ssvl .sdi .x{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sask{position:sticky;bottom:12px;margin-top:18px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--surface2);border-radius:12px;padding:10px 14px;font-size:14.6px}
+.sask span{flex:1;min-width:160px}
 </style></head>
 <body>
 <div class="app">
@@ -570,7 +597,7 @@ button.sd.on:not(.cur) .d{outline:2px solid rgba(237,237,239,.6);outline-offset:
       <button class="colb" id="lTog" title="Collapse menu" aria-label="Collapse menu"><svg class="i" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button></div>
     <nav class="navl" id="nav">
       <button class="nv on" data-v="today"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>Today</button>
-      <button class="nv" data-v="alerts"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Found<span class="ct" id="foundCt"></span></button>
+      <button class="nv" data-v="alerts"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span id="foundLbl">Found</span><span class="ct" id="foundCt"></span></button>
       <button class="nv" data-v="jobs"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8.5 7V5.5A1.5 1.5 0 0 1 10 4h4a1.5 1.5 0 0 1 1.5 1.5V7"/></svg>My jobs<span class="ct" id="jobsCt"></span></button>
       <button class="nv" data-v="interview"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Interviews</button>
       <button class="nv" data-v="stats"><svg class="i" viewBox="0 0 24 24"><path d="M5 20V12M12 20V5M19 20v-9"/></svg>Stats</button>
