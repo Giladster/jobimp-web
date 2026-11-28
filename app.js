@@ -121,7 +121,7 @@ function renderSearch(){
   const filt=all.filter(inF),list=filt.slice(0,SRC.shown);
   const SNAMES=['All','LinkedIn','Drushim','AllJobs'];
   let h=`<div class="ph"><h1>Search</h1></div>
-  <form class="sbox" id="sForm"><input id="sIn" maxlength="500" autocomplete="off" placeholder="e.g. Product manager, up to 2 years, customer success is a plus" value="${esc(SRC.words)}"><button class="pbtn pri" id="sGo"${SRC.busy?' disabled':''}>Search</button></form>
+  <form class="sbox" id="sForm"><textarea id="sIn" rows="1" maxlength="500" autocomplete="off" placeholder="e.g. Product manager, up to 2 years, customer success is a plus">${esc(SRC.draft??SRC.words)}</textarea><button class="pbtn pri" id="sGo"${SRC.busy?' disabled':''}>Search</button></form>
   <div class="swin"><span>Posted in</span>${[['day','Last 24h'],['week','Last week'],['month','Last month']].map(([k,l])=>`<button type="button" class="chip" data-swin="${k}" aria-pressed="${SRC.win===k}">${l}</button>`).join('')}</div>
   ${SRC.recent?.length&&!SRC.id?`<div class="srec">${SRC.recent.slice(0,6).map(r=>`<button class="chip" data-srec="${esc(r.words)}">${esc(r.words.length>40?r.words.slice(0,40)+'…':r.words)}</button>`).join('')}</div>`:''}
   ${planChips(SRC.plan)}
@@ -137,12 +137,18 @@ function renderSearch(){
   h+=`<div class="ssv"><button class="link sm" data-ssvt>${SRC.saved?'Hide saved searches':'Saved searches'}</button>
     ${SRC.saved?`<div class="ssvl">${SRC.allowed?'':`<div class="note">Alerts for saved searches are off for now.</div>`}${SRC.saved.length?SRC.saved.map(x=>`<div class="sdi"><span class="x">${esc(x.words)}</span><span class="st">${x.enabled&&SRC.allowed?'Daily':'Off'}</span><button class="link sm" data-srun="${esc(x.words)}">Run</button><button class="link sm" data-sdel="${x.id}">Remove</button></div>`).join(''):'<div class="note">None yet. Search, then tap Save search.</div>'}</div>`:''}</div>`;
   h+=SRC.ask?`<div class="sask"><span>Did you apply to <b>${esc(SRC.ask.co)}</b>?</span><button class="pbtn sm pri" data-sayes="${SRC.ask.id}">Yes</button><button class="pbtn sm" data-sno="${SRC.ask.id}">No</button></div>`:'';
+  // Keep what the user is typing (and the cursor) when the page redraws.
+  const old=document.activeElement?.id==='sIn'?document.activeElement:null,sel=old?[old.selectionStart,old.selectionEnd]:null;
   $('#page').innerHTML=h;
+  const ta=$('#sIn');if(ta){const grow=()=>{ta.style.height='auto';ta.style.height=ta.scrollHeight+'px'};grow();
+    ta.oninput=()=>{SRC.draft=ta.value;grow()};
+    ta.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();runSearch(ta.value)}};
+    if(sel){ta.focus();ta.setSelectionRange(sel[0],sel[1])}}
   if(SRC.recent==null){SRC.recent=[];api('/api/search',{op:'recent'}).then(d=>{SRC.recent=d.rows||[];if(view==='alerts'&&!SRC.id)renderSearch()}).catch(()=>{})}
 }
 async function runSearch(words){
   words=String(words||'').trim();if(words.length<2){toast('Type what job you are looking for.');return}
-  SRC.words=words;SRC.busy=true;SRC.res=[];SRC.id=null;SRC.plan=null;SRC.note='';SRC.failed=[];SRC.shown=15;SRC.pulling=false;SRC.srcF='All';SRC.sites=[];renderSearch();
+  SRC.words=words;SRC.draft=null;SRC.busy=true;SRC.res=[];SRC.id=null;SRC.plan=null;SRC.note='';SRC.failed=[];SRC.shown=15;SRC.pulling=false;SRC.srcF='All';SRC.sites=[];renderSearch();
   try{const d=await api('/api/search',{op:'search',words,window:SRC.win});SRC.id=d.id;SRC.plan=d.plan;SRC.res=d.results||[];SRC.pulling=d.pulling;SRC.note=d.note||'';SRC.recent=null;
     if(SRC.pulling)pollSearch(d.id)}
   catch(x){toast(x.message||'Search did not work.')}
