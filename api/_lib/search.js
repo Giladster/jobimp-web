@@ -401,11 +401,12 @@ Job 1 (when given <user_search>): turn the user's words (English or Hebrew) into
 - posted_days: if the user asked for recent jobs (e.g. "this week" = 7), the days; else null.
 - meaning: one English sentence with everything else the user cares about (background, skills, industry, company type), e.g. "jobs that give an advantage to a customer success background". "" if nothing else.
 
-Job 2 (when given <user_search> and <jobs>): check each job against the user's words, strictly. Order best first.
-A good fit (close=false) is the role the user asked for: the same job, even under a slightly different title (e.g. "AI Solutions Lead" for "AI Solutions Manager").
-A close match (close=true) is the same day-to-day work at a different level or with a different title (e.g. "Solutions Engineer" for "Solutions Manager"). Be strict: a different job family is NOT close.
-Drop everything else, even if it shares a word or a topic: e.g. for "AI solutions manager" or "GTM engineer", drop product managers, product marketing, account managers, sales reps, developers.
-Also drop jobs that clearly ask for more years than the user has.
+Job 2 (when given <user_search> and <jobs>): check each job against the user's words, in two steps.
+Step 1, the title decides. Judge each job by its title alone, against the role(s) the user asked for.
+- Good fit (close=false): the title names the same role: same words, or a true synonym or the Hebrew name (e.g. "AI Solutions Lead" or "Head of AI Solutions" for "AI Solutions Manager"; "GTM Engineer" or "Go-To-Market Engineer" for "GTM Engineer").
+- Close match (close=true): the title has the same core role but a different level or a neighbor title (e.g. "AI Solutions Architect" or "Solutions Engineer" for "AI Solutions Manager").
+- Drop every other title, whatever the post says inside (e.g. for "AI solutions manager": drop "AI Project Manager", "Product Manager", "Product Marketing Manager", "Technical Account Manager").
+Step 2, only for jobs kept in step 1: use the post content to order them, best first (the user's other wishes, e.g. "customer success is an advantage"), and drop ones that clearly ask for more years than the user has.
 For each kept job write why: a short plain reason (max 12 words) that names the matching fact, e.g. "Asks 1-2 years; customer success is an advantage". For a close match, say what differs.`;
 const SEARCH_DEF = { name: 'Search agent', job: 'Turns the user\'s search words into filters and a meaning search, then checks the top jobs one by one and explains why each fits.',
   kind: 'AI task (plan + check)', tools: [], prompt: SEARCH_PROMPT, model: 'claude-opus-5-5', effort: 'low', max_tokens: 6000 };
