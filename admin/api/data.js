@@ -20,7 +20,7 @@ const SOURCES = [
   { key: 'calendar', name: 'Google Calendar API (read only)', what: 'Reads interview invites', status: 'live' },
   { key: 'gmail_push', name: 'Gmail push (Google Pub/Sub)', what: 'Google pings the app when a new email arrives (no content)', status: 'live', incoming: true },
   { key: 'calendar_push', name: 'Calendar push', what: 'Google pings the app when an event changes', status: 'live', incoming: true },
-  { key: 'claude', name: 'Claude API (Anthropic)', what: 'All 3 AI parts: Agent chat, email reader, steps builder', status: 'live' },
+  { key: 'claude', name: 'Claude API (Anthropic)', what: 'All AI parts: Agent chat, email reader, steps builder, search agent, job reader', status: 'live' },
   { key: 'db', name: 'Database (Neon Postgres)', what: 'Users, jobs, logs', status: 'live' },
   { key: 'apify', name: 'LinkedIn via Apify', what: 'LinkedIn public job pages (no user login). Runs only when a user searches', status: 'live' },
   { key: 'voyage', name: 'Voyage AI (embeddings)', what: 'Turns jobs and searches into vectors for the meaning search', status: 'live' },

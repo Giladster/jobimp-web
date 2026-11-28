@@ -18,6 +18,8 @@ module.exports = A.handle(async (req, res) => {
     } catch (e) { report.push({ user: u.id, error: e.message }); O.log('error', 'cron', `Daily renew failed: ${e.message}`, null, u.id); }
   }
   await q(`delete from ai_log where at < now() - interval '60 days'`).catch(() => {});
+  // Privacy: emails that were not about a job leave no trace (older rows from before this rule).
+  await q(`delete from ai_log where result->>'did' = 'Skipped: not about a job application'`).catch(() => {});
   // Admin data: logs 30 days, AI calls 90 days, outside-call counts 1 year.
   await q(`delete from app_logs where at < now() - interval '30 days'`).catch(() => {});
   await q(`delete from ai_calls where at < now() - interval '90 days'`).catch(() => {});
