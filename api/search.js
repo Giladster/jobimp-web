@@ -78,25 +78,34 @@ module.exports = A.handle(async (req, res) => {
     return res.status(200).json({ id: +s.id, plan: p, pulling: s.status === 'pulling', note, results: await results(user, picks) });
   }
 
-  if (b.op === 'status') {
+  if (b.op === 'status' || b.op === 'stop') {
     const { rows: [s] } = await q(`select * from searches where id=$1 and user_id=$2`, [+b.id, user.id]);
     if (!s) throw err(404, 'No such search.');
     if (s.status !== 'pulling') return res.status(200).json({ id: +s.id, pulling: false, results: await results(user, s.results) });
     const keys = s.run_keys?.length ? s.run_keys : [s.run_key].filter(Boolean);
+    if (b.op === 'stop') await Promise.all(keys.map(k => S.stopPull(k).catch(() => null)));
     const sts = await Promise.all(keys.map(k => S.checkPull(k).then(x => ({ k, ...x })).catch(e => ({ k, status: 'error', error: e.message }))));
-    const waiting = sts.filter(x => x.status === 'running' || x.status === 'saving').map(x => S.SITES[x.k.split('|')[0]]?.name);
-    if (waiting.length) return res.status(200).json({ id: +s.id, pulling: true, stage: 'sites', sites: waiting, results: await results(user, s.results) });
-    const st = { status: sts.some(x => x.status === 'done') ? 'done' : sts.length ? 'failed' : 'none' };
-    const failed = sts.filter(x => x.status === 'failed' || x.status === 'error').map(x => S.SITES[x.k.split('|')[0]]?.name);
-    if (st.status === 'done') {
-      // Read and embed the new jobs, a part per request. When none are left, rank again.
+    const name = x => S.SITES[x.k.split('|')[0]]?.name;
+    const waiting = sts.filter(x => x.status === 'running' || x.status === 'saving').map(name);
+    const finished = sts.filter(x => x.status === 'done' || x.status === 'stopped').length;
+    const failed = sts.filter(x => x.status === 'failed' || x.status === 'error').map(name);
+    // Results show as soon as one site is in: read and embed its new jobs (a part per request), then rank again.
+    let left = 0;
+    if (finished) {
       await S.enrich(40);
-      const { rows: [left] } = await q(`select count(*)::int n from listings where enriched_at is null or (not embedded and $1)`, [S.isVec() && S.has('VOYAGE_API_KEY')]);
-      if (left.n > 0 && hasKey()) return res.status(200).json({ id: +s.id, pulling: true, stage: 'reading', left: left.n, results: await results(user, s.results) });
+      if (hasKey()) left = (await q(`select count(*)::int n from listings where enriched_at is null or (not embedded and $1)`, [S.isVec() && S.has('VOYAGE_API_KEY')])).rows[0].n;
     }
-    const picks = await rank(user, s);
-    await q(`update searches set status='done' where id=$1`, [s.id]);
-    return res.status(200).json({ id: +s.id, pulling: false, failed, results: await results(user, picks) });
+    let picks = s.results;
+    if (finished > (s.ranked_n || 0) && !left) {
+      picks = await rank(user, s);
+      await q(`update searches set ranked_n=$2 where id=$1`, [s.id, finished]);
+    }
+    if (!waiting.length && !left) {
+      if (finished <= (s.ranked_n || 0) && !finished) picks = await rank(user, s);
+      await q(`update searches set status='done' where id=$1`, [s.id]);
+      return res.status(200).json({ id: +s.id, pulling: false, failed, stopped: b.op === 'stop', results: await results(user, picks) });
+    }
+    return res.status(200).json({ id: +s.id, pulling: true, stage: waiting.length ? 'sites' : 'reading', sites: waiting, left, failed, results: await results(user, picks) });
   }
 
   if (b.op === 'open' || b.op === 'applied' || b.op === 'not_applied') {

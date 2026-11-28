@@ -99,6 +99,7 @@ create table if not exists searches (
   run_key text, pulled boolean not null default false, status text not null default 'done', results jsonb, n int, ms int, rank_ms int, error text);
 alter table searches add column if not exists run_keys text[];
 alter table searches add column if not exists window_days int;
+alter table searches add column if not exists ranked_n int not null default 0;
 create index if not exists searches_at on searches (at desc);
 create index if not exists searches_user on searches (user_id, id desc);
 create table if not exists source_health (
@@ -216,6 +217,25 @@ async function checkPull(key) {
     O.log('info', 'apify', `${site.name} pull done: "${r.words}", ${n} jobs, $${cost ?? '?'}`, { run: r.run_id });
     return { status: 'done', items: n };
   } catch (e) { await q(`update search_runs set status='running' where key=$1`, [key]); throw e; }
+}
+
+// The user pressed Stop: stop the scraper and keep the jobs it found so far.
+// Marked "stopped" (not "done"), so the next search asks that site again.
+async function stopPull(key) {
+  const { rows: [r] } = await q(`select * from search_runs where key=$1`, [key]);
+  if (!r || r.status !== 'running') return { status: r?.status || 'none' };
+  const { rowCount } = await q(`update search_runs set status='saving' where key=$1 and status='running'`, [key]);
+  if (!rowCount) return { status: 'saving' };
+  let n = 0, cost = null;
+  try {
+    const d = (await apify(`/actor-runs/${r.run_id}/abort`, { method: 'POST' })).data;
+    cost = d?.usageTotalUsd ?? null;
+    const items = await apify(`/datasets/${r.dataset_id}/items?clean=true&format=json&limit=${PULL_MAX * 2}`);
+    n = await saveListings(r.source, Array.isArray(items) ? items : []);
+  } catch (e) { O.log('warn', 'apify', `Stop: ${e.message}`, { run: r.run_id }); }
+  await q(`update search_runs set status='stopped', done_at=now(), items=$2, cost_usd=$3, error='stopped by user' where key=$1`, [key, n, cost]);
+  O.log('info', 'apify', `${SITES[r.source]?.name || r.source} pull stopped by user: "${r.words}", kept ${n} jobs`, { run: r.run_id });
+  return { status: 'stopped', items: n };
 }
 
 async function saveListings(src, items) {
@@ -406,4 +426,4 @@ async function check(uid, words, rows) {
   return out.picks.filter(p => ids.has(p.id)).slice(0, RESULTS);
 }
 
-module.exports = { init, startPulls, checkPull, enrich, plan, candidates, check, SITES, SITE_KEYS, WINDOWS, RESULTS, has, isVec: () => vec };
+module.exports = { init, startPulls, checkPull, stopPull, enrich, plan, candidates, check, SITES, SITE_KEYS, WINDOWS, RESULTS, has, isVec: () => vec };
