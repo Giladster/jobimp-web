@@ -38,7 +38,9 @@ async function results(user, picks) {
       appliedCo: !did(+l.id, 'applied') && had ? `You applied to ${l.co} before` : '' };
     seen.set(k, r); out.push(r);
   }
-  return out;
+  // Gilad: LinkedIn jobs first (good fits, then close ones); the agent's order stays inside each group.
+  const li = r => r.src === 'linkedin' || r.also.some(a => a.src === 'linkedin');
+  return out.map((r, i) => [r, i]).sort((a, b) => (a[0].close - b[0].close) || (li(b[0]) - li(a[0])) || (a[1] - b[1])).map(x => x[0]);
 }
 
 async function rank(user, s) {
