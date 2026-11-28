@@ -423,7 +423,7 @@ const VIEWS = {
       ${[...rows, { model: '', input: '', output: '', cache_read: '', cache_write: '' }].map(p => `<tr data-m="${esc(p.model)}"><td><input name="model" value="${esc(p.model)}" ${p.model ? 'readonly' : 'placeholder="claude-…"'} style="width:190px"></td>
         ${['input', 'output', 'cache_read', 'cache_write'].map(k => `<td><input name="${k}" type="number" step="any" min="0" value="${esc(p[k])}" style="width:90px"></td>`).join('')}
         <td class="row"><button data-act="save">${p.model ? 'Save' : 'Add'}</button>${p.model ? '<button data-act="del" class="link">Delete</button>' : ''}</td></tr>`).join('')}</tbody></table></div>
-      <h2>This admin app</h2><div class="card dim">Its own site, same database as the app. Sign in with Google (your JobImp admin account) or the JobImp app password. Settings live in its Vercel project: ADMIN_SSO_SECRET, DATABASE_URL, ANTHROPIC_API_KEY (for the prompt test box). Logs kept 30 days, AI calls 90 days.</div>`;
+      <h2>This admin app</h2><div class="card dim">Its own site, same database as the app. Sign in with Google (your JobImp admin account) or the JobImp app password. Settings live in its Vercel project: ADMIN_SSO_SECRET, DATABASE_URL. Logs kept 30 days, AI calls 90 days.</div>`;
     $('#rows').onclick = async e => {
       const b = e.target.closest('button[data-act]'); if (!b) return;
       const tr = b.closest('tr'), v = k => tr.querySelector(`[name=${k}]`).value;
@@ -484,10 +484,6 @@ function agentCard(a, s, t, versions, models) {
         <label>Note<input name="note" placeholder="What changed?"></label></div>
       <label>Prompt (system prompt)${a.agent === 'agent' ? ' · the app adds the user\'s jobs and email log after it' : ''}<textarea name="prompt" rows="18">${esc(a.prompt || '')}</textarea></label>
       <div class="row" style="margin-top:10px"><button class="primary" data-act="save" data-live="1">Save and make live</button><button data-act="save">Save, not live (for an A/B test)</button><span class="grow"></span><span class="faint" data-len></span></div>
-      <h2 style="margin-top:20px">Test before saving</h2>
-      <label>Test message (what the user or app would send)<textarea name="tin" rows="4" placeholder="${a.agent === 'agent' ? 'e.g. Which companies did not reply to me?' : 'Paste an example input'}"></textarea></label>
-      <div class="row" style="margin-top:8px"><button data-act="test">Run test</button><span class="faint">Uses the prompt above. Costs a few cents. The test has no user data unless you paste it.</span></div>
-      <div data-out></div>
       <h2>Versions</h2>
       <div class="tablewrap"><table><thead><tr><th>#</th><th>When</th><th>By</th><th>Model</th><th>Effort</th><th>Note</th><th></th></tr></thead><tbody>
       ${versions.map(v => `<tr><td>${v.id}</td><td>${dt(v.created_at)}</td><td>${esc(v.by || '')}</td><td class="mono">${esc(v.model.replace('claude-', ''))}</td><td>${esc(v.effort)}</td><td>${esc(v.note || '')}</td>
