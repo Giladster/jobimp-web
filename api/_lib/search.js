@@ -197,8 +197,14 @@ const runActor = (actor, s, days, cap) => apify(`/acts/${actor.id}/runs?maxItems
 
 // Starts all sites (one failing site does not stop the others).
 async function startPulls(s, windowDays, only, cap) {
-  const out = await Promise.all(SITE_KEYS.filter(k => !only || only.includes(k)).map(src => startPull(src, s, windowDays, cap).catch(e => ({ key: null, src, error: e.message }))));
-  return out;
+  // LinkedIn matches words anywhere in a post, so each title gets its own exact-phrase search ("GTM Engineer"):
+  // LinkedIn then ranks posts with that title first, and "A OR B" no longer mixes in unrelated posts.
+  const jobs = [];
+  for (const src of SITE_KEYS.filter(k => !only || only.includes(k))) {
+    if (src === 'linkedin') for (const t of orParts(s.en).slice(0, 3)) jobs.push([src, { ...s, en: `"${t.replace(/"/g, '')}"` }]);
+    else jobs.push([src, s]);
+  }
+  return Promise.all(jobs.map(([src, x]) => startPull(src, x, windowDays, cap).catch(e => ({ key: null, src, error: e.message }))));
 }
 
 // Checks a running pull. When it is done, saves its jobs. Safe to call many times.

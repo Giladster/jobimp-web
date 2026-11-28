@@ -69,7 +69,7 @@ module.exports = A.handle(async (req, res) => {
     let pulls = [], note = '';
     if (S.has('APIFY_TOKEN')) {
       pulls = await S.startPulls({ en: p.linkedin_keywords || words, he: p.hebrew_keywords || '', city: p.city || '', terms: (p.title_words || []).slice(0, 3) }, windowDays, null, cap);
-      const bad = pulls.filter(x => x.error).map(x => S.SITES[x.src].name);
+      const bad = [...new Set(pulls.filter(x => x.error).map(x => S.SITES[x.src].name))];
       if (bad.length) note = `${bad.join(' and ')} ${bad.length > 1 ? 'are' : 'is'} not answering right now. Showing saved jobs from ${bad.length > 1 ? 'them' : 'it'}.`;
     } else note = 'Job sites are not connected yet. Showing saved jobs.';
     const keys = pulls.filter(x => x.key).map(x => x.key), running = pulls.some(x => x.status === 'running' || x.status === 'saving');
@@ -89,9 +89,9 @@ module.exports = A.handle(async (req, res) => {
     if (b.op === 'stop') await Promise.all(keys.map(k => S.stopPull(k).catch(() => null)));
     const sts = await Promise.all(keys.map(k => S.checkPull(k).then(x => ({ k, ...x })).catch(e => ({ k, status: 'error', error: e.message }))));
     const name = x => S.SITES[x.k.split('|')[0]]?.name;
-    const waiting = sts.filter(x => x.status === 'running' || x.status === 'saving').map(name);
+    const waiting = [...new Set(sts.filter(x => x.status === 'running' || x.status === 'saving').map(name))];
     const finished = sts.filter(x => x.status === 'done' || x.status === 'stopped').length;
-    const failed = sts.filter(x => x.status === 'failed' || x.status === 'error').map(name);
+    const failed = [...new Set(sts.filter(x => x.status === 'failed' || x.status === 'error').map(name))];
     // Results show as soon as one site is in: read and embed its new jobs (a part per request), then rank again.
     let left = 0;
     if (finished) {
