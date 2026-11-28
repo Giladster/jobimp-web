@@ -31,7 +31,7 @@ const SITES = {
       { id: 'curious_coder~linkedin-jobs-scraper',
         input: (s, w) => ({ keywords: s.en, location: s.city ? `${s.city}, Israel` : 'Israel', datePosted: w <= 1 ? 'past24Hours' : w <= 7 ? 'pastWeek' : 'pastMonth', scrapeCompany: true, limitPerSource: PULL_MAX }) },
       { id: 'valig~linkedin-jobs-scraper',
-        input: (s, w) => ({ title: s.en, location: s.city ? `${s.city}, Israel` : 'Israel', datePosted: w <= 1 ? 'r86400' : w <= 7 ? 'r604800' : 'r2592000', limit: PULL_MAX }) },
+        input: (s, w) => ({ keywords: s.en, location: s.city ? `${s.city}, Israel` : 'Israel', datePosted: w <= 1 ? 'r86400' : w <= 7 ? 'r604800' : 'r2592000', limit: PULL_MAX }) },
     ],
     map: x => {
       const li = link(first(x.link, x.url, x.jobUrl)), apply = link(first(x.applyUrl, x.applyLink));
