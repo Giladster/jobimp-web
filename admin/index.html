@@ -96,11 +96,12 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--panel2); }
 .utable { margin-top: 10px; }
 .utable th, .utable td { padding: 4px 6px; border: none; font-size: 12px; text-align: right; }
 .utable th:first-child, .utable td:first-child { text-align: left; padding-left: 0; }
+.envtag { margin: 0 10px 14px; font-weight: 600; letter-spacing: .5px; }
 .note { background: var(--accent-soft); border-radius: 8px; padding: 8px 12px; margin: 10px 0; }
 @media (max-width: 760px) {
   .shell { flex-direction: column; }
   nav { width: auto; height: auto; position: sticky; top: 0; z-index: 5; background: var(--bg); display: flex; gap: 2px; overflow-x: auto; padding: 10px 16px; border-right: none; border-bottom: 1px solid var(--line); }
-  nav .brand { display: none; } nav a { white-space: nowrap; padding: 6px 10px; } nav .out { margin: 0; }
+  nav .brand { display: none; } nav a { white-space: nowrap; padding: 6px 10px; } nav .out { margin: 0; } .envtag { margin: 0 6px 0 0; align-self: center; }
   main { padding: 20px 16px 60px; }
   .funnel .step { grid-template-columns: 1fr 70px; } .funnel .bar { grid-column: 1 / -1; order: 3; }
 }

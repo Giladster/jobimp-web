@@ -80,9 +80,9 @@ const PAGES = [
   ['overview', 'Overview'], ['funnel', 'User funnel'], ['agents', 'Agents'], ['ai', 'AI calls'], ['users', 'Users'], ['usage', 'Usage'], ['logs', 'App logs'],
   ['search', 'Job search'], ['sources', 'Data sources'], ['google', 'Gmail & Calendar'], ['vectors', 'Vector DB'], ['ab', 'A/B tests'], ['flags', 'Switches'], ['settings', 'Settings'],
 ];
-let timer = null;
+let timer = null, CODE = '';
 function shell() {
-  app.innerHTML = `<div class="shell"><nav><div class="brand">JobImp <span>Admin</span></div>
+  app.innerHTML = `<div class="shell"><nav><div class="brand">JobImp <span>Admin</span></div>${CODE === 'main' ? '<span class="pill good envtag">LIVE</span>' : '<span class="pill warn envtag">DEV</span>'}
     ${PAGES.map(([k, t]) => `<a href="#${k}" data-k="${k}">${t}</a>`).join('')}
     <a href="#" class="out" id="out">Sign out</a></nav><main id="main"></main></div>`;
   $('#out').onclick = async e => { e.preventDefault(); await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"logout":true}' }); showLogin(); };
@@ -605,5 +605,5 @@ async function openVectors(t) {
 (async () => {
   const r = await fetch('/api/login').then(x => x.json()).catch(() => ({}));
   if (!r.ok) return showLogin(r.ready === false ? 'The admin is not set up in Vercel yet.' : /login=failed/.test(location.search) ? 'Google sign-in did not work. Try again.' : '');
-  shell(); route();
+  CODE = r.code || ''; shell(); route();
 })();
