@@ -120,7 +120,7 @@ function srow(r){
 function renderSearch(){
   const busyTxt=SRC.busy?'The search agent is reading your words…':SRC.pulling?(SRC.stopping?'Stopping… keeping the jobs found so far.':SRC.stage==='reading'?`Reading the new jobs… ${SRC.left?SRC.left+' left':''}`:`Still searching ${SRC.sites?.length?SRC.sites.join(', '):'job sites'}… ${SRC.res.length?'new jobs join the list as they arrive.':'this takes 1 to 3 minutes. You can leave this page.'}`):'';
   const all=SRC.res,inF=r=>SRC.srcF==='All'||r.srcName===SRC.srcF||(r.also||[]).some(a=>a.name===SRC.srcF);
-  const filt=all.filter(inF),list=filt.slice(0,SRC.shown);
+  const filt=all.filter(inF).filter(r=>!r.close),near=all.filter(inF).filter(r=>r.close),list=filt.slice(0,SRC.shown);
   const SNAMES=['All','LinkedIn','Drushim','AllJobs'];
   let h=`<div class="ph"><h1>Search</h1></div>
   <form class="sbox" id="sForm"><textarea id="sIn" rows="1" maxlength="500" autocomplete="off" placeholder="e.g. Product manager, up to 2 years, customer success is a plus">${esc(SRC.draft??SRC.words)}</textarea><button class="pbtn pri" id="sGo"${SRC.busy?' disabled':''}>Search</button></form>
@@ -131,12 +131,13 @@ function renderSearch(){
   ${busyTxt?`<div class="sbusy"><span class="sspin"></span><span>${busyTxt}</span>${SRC.pulling&&!SRC.stopping&&SRC.stage!=='reading'?`<button class="link sm sstop" data-sstop>Stop</button>`:''}</div>`:''}
   ${SRC.note?`<div class="note">${esc(SRC.note)}</div>`:''}${SRC.failed?.length?`<div class="note">${esc(SRC.failed.join(' and '))} did not answer this time. Showing saved jobs.</div>`:''}`;
   if(SRC.id){
-    if(all.length)h+=`<div class="tabsline">${SNAMES.map(n=>`<button class="${n===SRC.srcF?'on':''}" data-ssrc="${n}">${n}<span class="n">${n==='All'?all.length:all.filter(r=>r.srcName===n||(r.also||[]).some(a=>a.name===n)).length}</span></button>`).join('')}</div>`;
+    if(all.length)h+=`<div class="tabsline">${SNAMES.map(n=>`<button class="${n===SRC.srcF?'on':''}" data-ssrc="${n}">${n}<span class="n">${n==='All'?all.filter(r=>!r.close).length:all.filter(r=>!r.close&&(r.srcName===n||(r.also||[]).some(a=>a.name===n))).length}</span></button>`).join('')}</div>`;
     h+=`<div class="lblrow slbl"><div class="lbl">${filt.length?`${filt.length} jobs, best fit first`:''}</div>${SRC.words?`<button class="link sm" data-ssave>Save search</button>`:''}</div>`;
-    if(!filt.length&&!SRC.busy)h+=`<div class="empty">${SRC.pulling?'Jobs will show here as soon as they arrive.':'No jobs fit yet. Try fewer words.'}</div>`;
+    if(!filt.length&&!SRC.busy)h+=`<div class="empty">${SRC.pulling?'Jobs will show here as soon as they arrive.':near.length?'No exact fits yet.':'No jobs fit yet. Try fewer words.'}</div>`;
     const vis=view==='alerts'&&!document.hidden;let k=0;list.forEach(r=>{if(!SRC.seen.has(r.id))SRC.seen.set(r.id,vis?Date.now()+Math.min(k++,10)*45:0)});
     h+=`<div class="list">${list.map(srow).join('')}</div>`;
     if(filt.length>SRC.shown)h+=`<button class="pbtn smore" data-smore>Show more</button>`;
+    if(near.length)h+=`<button class="link sm snear" data-snear>${SRC.near?'Hide':'Show'} ${near.length} close match${near.length>1?'es':''} (similar work, different title or level)</button>${SRC.near?`<div class="list">${near.map(srow).join('')}</div>`:''}`;
   }
   h+=`<div class="ssv"><button class="link sm" data-ssvt>${SRC.saved?'Hide saved searches':'Saved searches'}</button>
     ${SRC.saved?`<div class="ssvl">${SRC.allowed?'':`<div class="note">Alerts for saved searches are off for now.</div>`}${SRC.saved.length?SRC.saved.map(x=>`<div class="sdi"><span class="x">${esc(x.words)}</span><span class="st">${x.enabled&&SRC.allowed?'Daily':'Off'}</span><button class="link sm" data-srun="${esc(x.words)}">Run</button><button class="link sm" data-sdel="${x.id}">Remove</button></div>`).join(''):'<div class="note">None yet. Search, then tap Save search.</div>'}</div>`:''}</div>`;
@@ -152,7 +153,7 @@ function renderSearch(){
 }
 async function runSearch(words){
   words=String(words||'').trim();if(words.length<2){toast('Type what job you are looking for.');return}
-  SRC.words=words;SRC.draft=null;SRC.busy=true;SRC.res=[];SRC.id=null;SRC.plan=null;SRC.note='';SRC.failed=[];SRC.shown=15;SRC.pulling=false;SRC.stopping=false;SRC.srcF='All';SRC.sites=[];SRC.seen=new Map();renderSearch();
+  SRC.words=words;SRC.draft=null;SRC.busy=true;SRC.res=[];SRC.id=null;SRC.plan=null;SRC.note='';SRC.failed=[];SRC.shown=15;SRC.pulling=false;SRC.stopping=false;SRC.srcF='All';SRC.sites=[];SRC.seen=new Map();SRC.near=false;renderSearch();
   try{const d=await api('/api/search',{op:'search',words,window:SRC.win,cap:SRC.cap});SRC.id=d.id;SRC.plan=d.plan;SRC.res=d.results||[];SRC.pulling=d.pulling;SRC.note=d.note||'';SRC.recent=null;
     if(SRC.pulling)pollSearch(d.id)}
   catch(x){toast(x.message||'Search did not work.')}
@@ -191,6 +192,7 @@ $('#page').addEventListener('click',e=>{
   if(x=t('[data-sayes]')){markApplied(+x.dataset.sayes);return}
   if(x=t('[data-sno]')){api('/api/search',{op:'not_applied',id:+x.dataset.sno}).catch(()=>{});SRC.ask=null;renderSearch();return}
   if(x=t('[data-stip]')){const id=+x.dataset.stip;SRC.tip=SRC.tip===id?null:id;renderSearch();return}
+  if(t('[data-snear]')){SRC.near=!SRC.near;renderSearch();return}
   if(t('[data-smore]')){SRC.shown+=15;renderSearch();return}
   if(t('[data-sstop]')){SRC.stopping=true;renderSearch();const id=SRC.id;
     api('/api/search',{op:'stop',id}).then(d=>{if(SRC.id!==id)return;SRC.res=d.results||SRC.res;SRC.pulling=d.pulling;SRC.stage=d.stage||'';SRC.left=d.left||0;if(!d.pulling)SRC.stopping=false;if(view==='alerts')renderSearch()}).catch(x=>{SRC.stopping=false;toast(x.message||'Could not stop.')});return}

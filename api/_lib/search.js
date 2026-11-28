@@ -388,7 +388,7 @@ const Plan = z.object({
   posted_days: z.number().int().nullable(),
   meaning: z.string(),
 });
-const Pick = z.object({ picks: z.array(z.object({ id: z.number().int(), why: z.string() })) });
+const Pick = z.object({ picks: z.array(z.object({ id: z.number().int(), close: z.boolean(), why: z.string() })) });
 const SEARCH_PROMPT = `You are the search agent inside JobImp, a job search app for Israel. You do two jobs.
 
 Job 1 (when given <user_search>): turn the user's words (English or Hebrew) into a search plan.
@@ -401,10 +401,12 @@ Job 1 (when given <user_search>): turn the user's words (English or Hebrew) into
 - posted_days: if the user asked for recent jobs (e.g. "this week" = 7), the days; else null.
 - meaning: one English sentence with everything else the user cares about (background, skills, industry, company type), e.g. "jobs that give an advantage to a customer success background". "" if nothing else.
 
-Job 2 (when given <user_search> and <jobs>): check each job against the user's words. Order best first.
-Keep jobs that fit, and also close ones: the same kind of work under another title (e.g. "Solutions Engineer" for "Solutions Manager", "Customer Success Manager" with AI for an AI CS role). Put close ones after the good fits.
-For each kept job write why: a short plain reason (max 12 words) that names the matching fact, e.g. "Asks 1-2 years; customer success is an advantage". For a close one, start with "Close:" and say what differs.
-Drop only jobs that are clearly a different kind of work, or clearly ask for more years than the user has.`;
+Job 2 (when given <user_search> and <jobs>): check each job against the user's words, strictly. Order best first.
+A good fit (close=false) is the role the user asked for: the same job, even under a slightly different title (e.g. "AI Solutions Lead" for "AI Solutions Manager").
+A close match (close=true) is the same day-to-day work at a different level or with a different title (e.g. "Solutions Engineer" for "Solutions Manager"). Be strict: a different job family is NOT close.
+Drop everything else, even if it shares a word or a topic: e.g. for "AI solutions manager" or "GTM engineer", drop product managers, product marketing, account managers, sales reps, developers.
+Also drop jobs that clearly ask for more years than the user has.
+For each kept job write why: a short plain reason (max 12 words) that names the matching fact, e.g. "Asks 1-2 years; customer success is an advantage". For a close match, say what differs.`;
 const SEARCH_DEF = { name: 'Search agent', job: 'Turns the user\'s search words into filters and a meaning search, then checks the top jobs one by one and explains why each fits.',
   kind: 'AI task (plan + check)', tools: [], prompt: SEARCH_PROMPT, model: 'claude-opus-5-5', effort: 'low', max_tokens: 6000 };
 
@@ -468,7 +470,8 @@ async function check(uid, words, rows, cap) {
   const list = top.map(l => { const f = l.facts || {}; return `<job id="${l.id}">${l.title} | ${l.co} | ${l.loc || ''}${l.min_years != null ? ` | min ${l.min_years} years` : ''}${f.summary ? `\nSummary: ${f.summary}` : ''}${f.must?.length ? `\nMust: ${f.must.join('; ')}` : ''}${f.advantages?.length ? `\nAdvantages: ${f.advantages.join('; ')}` : ''}${!l.facts ? `\n${clip(l.descr, 600)}` : ''}</job>`; }).join('\n');
   const out = await agentCall(uid, `${words}  (checking ${top.length} jobs)`, `<user_search>${clip(words, 500)}</user_search>\n<jobs>\n${list}\n</jobs>\nDo job 2.`, Pick, { step: 'check', jobs: top.length });
   const ids = new Set(top.map(l => +l.id));
-  return out.picks.filter(p => ids.has(p.id)).slice(0, max);
+  const ok = out.picks.filter(p => ids.has(p.id)).map(p => ({ ...p, why: String(p.why || '').replace(/^close:\s*/i, '') }));
+  return [...ok.filter(p => !p.close).slice(0, max), ...ok.filter(p => p.close).slice(0, max)];
 }
 
 module.exports = { embedOk, init, startPulls, checkPull, stopPull, enrich, plan, candidates, check, SITES, SITE_KEYS, WINDOWS, RESULTS, CAPS, has, isVec: () => vec };

@@ -34,7 +34,7 @@ async function results(user, picks) {
     if (twin) { if (!twin.also.some(a => a.src === l.src) && twin.src !== l.src) twin.also.push({ src: l.src, name: SN(l.src), url: l.url, id: +l.id }); twin.applied ||= did(+l.id, 'applied'); continue; }
     const n = norm(l.co), had = mine.find(j => norm(j.co) === n && j.status !== 'saved');
     const r = { id: +l.id, src: l.src, srcName: SN(l.src), title: l.title, co: l.co, loc: l.loc || '', posted: l.posted, url: l.url, apply: l.apply_url, site: l.co_site, logo: l.co_logo,
-      applicants: l.applicants, years: l.min_years, remote: l.remote, why: p.why || '', opened: did(+l.id, 'opened'), applied: did(+l.id, 'applied'), also: [],
+      applicants: l.applicants, years: l.min_years, remote: l.remote, why: p.why || '', close: !!p.close, opened: did(+l.id, 'opened'), applied: did(+l.id, 'applied'), also: [],
       appliedCo: !did(+l.id, 'applied') && had ? `You applied to ${l.co} before` : '' };
     seen.set(k, r); out.push(r);
   }
