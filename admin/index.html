@@ -87,6 +87,14 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--panel2); }
 .kv div span { color: var(--dim); font-size: 11px; }
 .form { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 12px 0; }
 .empty { color: var(--faint); padding: 24px; text-align: center; }
+.ucards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.ucard { color: inherit; display: block; }
+.ucard:hover { border-color: #3a3a44; }
+.ucard .chart svg { height: 44px; }
+.ucard .chart .axis { display: none; }
+.utable { margin-top: 10px; }
+.utable th, .utable td { padding: 4px 6px; border: none; font-size: 12px; text-align: right; }
+.utable th:first-child, .utable td:first-child { text-align: left; padding-left: 0; }
 .note { background: var(--accent-soft); border-radius: 8px; padding: 8px 12px; margin: 10px 0; }
 @media (max-width: 760px) {
   .shell { flex-direction: column; }

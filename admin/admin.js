@@ -75,7 +75,7 @@ function showLogin(msg) {
 
 /* ---------- layout + routing ---------- */
 const PAGES = [
-  ['overview', 'Overview'], ['funnel', 'User funnel'], ['agents', 'Agents'], ['ai', 'AI calls'], ['users', 'Users'], ['logs', 'App logs'],
+  ['overview', 'Overview'], ['funnel', 'User funnel'], ['agents', 'Agents'], ['ai', 'AI calls'], ['users', 'Users'], ['usage', 'Usage'], ['logs', 'App logs'],
   ['sources', 'Data sources'], ['google', 'Gmail & Calendar'], ['vectors', 'Vector DB'], ['ab', 'A/B tests'], ['flags', 'Switches'], ['settings', 'Settings'],
 ];
 let timer = null;
@@ -206,6 +206,28 @@ const VIEWS = {
     $('#us').oninput = e => { clearTimeout(t); t = setTimeout(() => { q = e.target.value.trim(); load(true); }, 250); };
     $('#more').onclick = () => load(false);
     await load(true); $('#us').focus();
+  },
+
+  /* ---------- Usage per user ---------- */
+  async usage(m, arg) {
+    const sort = arg === 'prompts' ? 'prompts' : 'cost';
+    const { rows, daily } = await api('usage', { sort });
+    const days = []; for (let i = 29; i >= 0; i--) { const d = new Date(Date.now() - i * 864e5); days.push(d.toLocaleDateString('en-CA', { timeZone: TZ })); }
+    const by = {}; daily.forEach(d => { (by[d.user_id] ||= {})[String(d.day).slice(0, 10)] = d; });
+    const tot = k => rows.reduce((a, r) => a + (+r[k] || 0), 0);
+    m.innerHTML = head('Usage', 'Each user\'s card: Agent questions (prompts) and AI credits used ($ of AI cost, all AI parts together). Today = Israel day.') + `
+      <div class="tiles">${tile('Prompts today', num(tot('p_day')))}${tile('Prompts 7 days', num(tot('p_week')))}${tile('Prompts 30 days', num(tot('p_month')))}${tile('Credits used 30 days', money(tot('c_month')), money(tot('c_week')) + ' last 7 days')}</div>
+      <div class="row" style="margin:16px 0 12px"><input id="uf" placeholder="Filter by email or name…" style="width:260px"><span class="grow"></span><span class="dim">Sort by</span>
+        <button class="${sort === 'cost' ? 'primary' : ''}" onclick="location.hash='usage/cost'">Credits used</button><button class="${sort === 'prompts' ? 'primary' : ''}" onclick="location.hash='usage/prompts'">Prompts</button></div>
+      <div class="ucards" id="uc">${rows.map(r => `<a class="card ucard" href="#user/${encodeURIComponent(r.id)}" data-s="${esc((r.email || '') + ' ' + r.name).toLowerCase()}">
+        <div class="row"><b class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.email || r.name)}</b>${r.disabled ? pill('paused', 'bad') : ''}</div>
+        <div class="faint" style="font-size:11px">${esc(r.name)} · seen ${ago(r.last_seen)}</div>
+        <table class="utable"><tr><th></th><th>Today</th><th>7 days</th><th>30 days</th></tr>
+          <tr><td class="dim">Prompts</td><td>${num(r.p_day)}</td><td>${num(r.p_week)}</td><td>${num(r.p_month)}</td></tr>
+          <tr><td class="dim">Credits</td><td>${money(r.c_day)}</td><td>${money(r.c_week)}</td><td>${money(r.c_month)}</td></tr></table>
+        <div style="margin-top:8px">${bars(days.map(d => +(by[r.id]?.[d]?.prompts || 0)), days.map(day), v => num(v) + ' prompts')}</div>
+        <div class="faint" style="font-size:11px">${big(r.t_month)} tokens in 30 days · ${money(r.c_all)} all time</div></a>`).join('') || '<div class="card empty">No users yet.</div>'}</div>`;
+    $('#uf').oninput = e => { const t = e.target.value.trim().toLowerCase(); document.querySelectorAll('.ucard').forEach(c => { c.hidden = t && !c.dataset.s.includes(t); }); };
   },
 
   async user(m, id) {

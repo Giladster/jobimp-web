@@ -176,6 +176,25 @@ const OPS = {
     ]);
     return { rows, total: t.n };
   },
+  // Usage per user: Agent questions (prompts) and AI cost ("credits used") today, last 7 and 30 days, plus a 30-day line.
+  async usage(b) {
+    const START = `(date_trunc('day', now() at time zone ${TZ}) at time zone ${TZ})`;
+    const { rows } = await q(`select u.id, u.name, u.google_email as email, u.last_seen, u.created_at, u.disabled,
+        count(c.id) filter (where c.agent = 'agent' and c.at >= ${START}) p_day,
+        count(c.id) filter (where c.agent = 'agent' and c.at > now() - interval '7 days') p_week,
+        count(c.id) filter (where c.agent = 'agent' and c.at > now() - interval '30 days') p_month,
+        coalesce(sum(${COST}) filter (where c.at >= ${START}), 0) c_day,
+        coalesce(sum(${COST}) filter (where c.at > now() - interval '7 days'), 0) c_week,
+        coalesce(sum(${COST}) filter (where c.at > now() - interval '30 days'), 0) c_month,
+        coalesce(sum(c.input_tokens + c.cache_read + c.cache_write + c.output_tokens) filter (where c.at > now() - interval '30 days'), 0) t_month,
+        coalesce(sum(${COST}), 0) c_all
+      from users u left join ai_calls c on c.user_id = u.id ${PJ}
+      group by u.id order by ${b.sort === 'prompts' ? 'p_month' : 'c_month'} desc, u.last_seen desc nulls last limit 500`);
+    const { rows: daily } = await q(`select c.user_id, ${DAY('c.at')} as day, count(*) filter (where c.agent = 'agent') prompts, coalesce(sum(${COST}), 0) cost
+      from ai_calls c ${PJ} where c.user_id is not null and c.at > now() - interval '30 days' group by 1, 2`);
+    return { rows, daily };
+  },
+
   async user(b) {
     const id = str(b.id, 100);
     const { rows: [u] } = await q(`select id, name, google_email as email, google_sub is not null as google, (refresh_enc is not null) as gmail, tz, created_at, last_seen, last_sync,
