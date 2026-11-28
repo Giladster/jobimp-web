@@ -83,7 +83,7 @@ function renderToday(){
 
 /* found */
 function renderAlerts(){
-  if(REAL){$('#page').innerHTML=`<div class="ph"><h1>Found today</h1></div><div class="empty">Job alerts are not set up for your account yet.<br>Your real jobs are in My jobs.</div>`;return}
+  if(REAL)return renderSearch();
   const list=alerts.filter(a=>srcTab==='All'||a.src===srcTab).sort((a,b)=>a.hrs-b.hrs);
   let h=`<div class="ph"><h1>Found today</h1></div>
   <div class="prefs"><span>Product Manager · Tel Aviv · Mid–Senior</span><button class="link" data-f>Edit filters</button></div>
@@ -96,8 +96,93 @@ function renderAlerts(){
     <div class="acts2">${a.tag==='applied'?`<button class="sbtn" data-add="${a.id}" title="Open" aria-label="Open">${I('<path d="M9 6l6 6-6 6"/>')}</button>`:`<button class="sbtn" data-skip="${a.id}" title="Skip" aria-label="Skip">${I('<path d="M6 6l12 12M18 6L6 18"/>')}</button><button class="sbtn add" data-add="${a.id}" title="Add to My jobs" aria-label="Add">${I('<path d="M12 5v14M5 12h14"/>')}</button>`}</div></div>`).join('')}</div>`;
   $('#page').innerHTML=h;
 }
+/* search (real accounts): the search agent + LinkedIn jobs */
+const SRC={words:'',id:null,res:[],shown:15,pulling:false,stage:'',left:0,plan:null,note:'',busy:false,recent:null,saved:null,allowed:false,tip:null,ask:null,failed:false};
+const ymd=d=>d?String(d).slice(0,10):'';
+function postedAgo(d){if(!d)return'';const n=daysBetween(ymd(d),localIso(TODAY));return n<=0?'Today':n===1?'Yesterday':n+'d ago'}
+function planChips(p){if(!p)return'';const c=[p.linkedin_keywords,p.city||'Israel',p.max_years!=null?`Up to ${p.max_years} yrs`:'',p.remote_only?'Remote':'',p.posted_days?`Last ${p.posted_days} days`:''].filter(Boolean);
+  return `<div class="sfil">${c.map(x=>`<span>${esc(x)}</span>`).join('')}${p.meaning?`<span class="m">${esc(p.meaning)}</span>`:''}</div>`}
+function srow(r){
+  const logo=r.logo?`<img class="av" src="${esc(r.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'av',textContent:${esc(JSON.stringify((r.co||'?')[0]))}}))">`:av(r.co||'?');
+  const meta=[esc(r.co),esc((r.loc||'').split(',')[0]),postedAgo(r.posted)].filter(Boolean).join(' · ');
+  return `<div class="row sres" data-sid="${r.id}">${logo}<div class="txt"><div class="t1">${esc(r.title)}</div><div class="t2">${meta}</div>
+    ${r.why?`<div class="swhy">${esc(r.why)}</div>`:''}${r.appliedCo?`<div class="t2 sfaint">${esc(r.appliedCo)}</div>`:''}
+    <div class="slinks"><a href="${esc(r.apply||r.url||'#')}" target="_blank" rel="noopener" data-sopen="${r.id}" class="pbtn sm pri">Apply</a>
+      ${r.apply&&r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener" data-sopen="${r.id}" class="link sm">LinkedIn</a>`:''}
+      ${r.site?`<a href="${esc(r.site)}" target="_blank" rel="noopener" class="link sm">Company site</a>`:''}
+      <span class="sapw">${r.applied?`<span class="st applied">Applied</span>`:`<button class="pbtn sm" data-sapplied="${r.id}">Applied</button>`}<button class="sq" data-stip="${r.id}" aria-label="What is Applied?">?</button></span>
+    </div>${SRC.tip===r.id?`<div class="stip">When the company's "thanks for applying" email reaches your Gmail, we mark it Applied by ourselves. No email? Tap Applied, and we open a card for this job in My jobs.</div>`:''}
+  </div></div>`;
+}
+function renderSearch(){
+  const busyTxt=SRC.busy?'The search agent is reading your words…':SRC.pulling?(SRC.stage==='reading'?`Reading the new jobs… ${SRC.left?SRC.left+' left':''}`:'Searching LinkedIn… this takes 1 to 3 minutes. You can leave this page.'):'';
+  const list=SRC.res.slice(0,SRC.shown);
+  let h=`<div class="ph"><h1>Search</h1></div>
+  <form class="sbox" id="sForm"><input id="sIn" maxlength="500" autocomplete="off" placeholder="e.g. Product manager, up to 2 years, customer success is a plus" value="${esc(SRC.words)}"><button class="pbtn pri" id="sGo"${SRC.busy?' disabled':''}>Search</button></form>
+  ${SRC.recent?.length&&!SRC.id?`<div class="srec">${SRC.recent.slice(0,6).map(r=>`<button class="chip" data-srec="${esc(r.words)}">${esc(r.words.length>40?r.words.slice(0,40)+'…':r.words)}</button>`).join('')}</div>`:''}
+  ${planChips(SRC.plan)}
+  ${busyTxt?`<div class="sbusy"><span class="sspin"></span>${busyTxt}</div>`:''}
+  ${SRC.note?`<div class="note">${esc(SRC.note)}</div>`:''}${SRC.failed?`<div class="note">LinkedIn did not answer this time. Showing saved jobs.</div>`:''}`;
+  if(SRC.id){
+    h+=`<div class="lblrow slbl"><div class="lbl">${SRC.res.length?`${SRC.res.length} jobs, best fit first`:''}</div>${SRC.words?`<button class="link sm" data-ssave>Save search</button>`:''}</div>`;
+    if(!SRC.res.length&&!SRC.busy)h+=`<div class="empty">${SRC.pulling?'Jobs will show here as soon as they arrive.':'No jobs fit yet. Try fewer words.'}</div>`;
+    h+=`<div class="list">${list.map(srow).join('')}</div>`;
+    if(SRC.res.length>SRC.shown)h+=`<button class="pbtn smore" data-smore>Show more</button>`;
+  }
+  h+=`<div class="ssv"><button class="link sm" data-ssvt>${SRC.saved?'Hide saved searches':'Saved searches'}</button>
+    ${SRC.saved?`<div class="ssvl">${SRC.allowed?'':`<div class="note">Alerts for saved searches are off for now.</div>`}${SRC.saved.length?SRC.saved.map(x=>`<div class="sdi"><span class="x">${esc(x.words)}</span><span class="st">${x.enabled&&SRC.allowed?'Daily':'Off'}</span><button class="link sm" data-srun="${esc(x.words)}">Run</button><button class="link sm" data-sdel="${x.id}">Remove</button></div>`).join(''):'<div class="note">None yet. Search, then tap Save search.</div>'}</div>`:''}</div>`;
+  h+=SRC.ask?`<div class="sask"><span>Did you apply to <b>${esc(SRC.ask.co)}</b>?</span><button class="pbtn sm pri" data-sayes="${SRC.ask.id}">Yes</button><button class="pbtn sm" data-sno="${SRC.ask.id}">No</button></div>`:'';
+  $('#page').innerHTML=h;
+  if(SRC.recent==null){SRC.recent=[];api('/api/search',{op:'recent'}).then(d=>{SRC.recent=d.rows||[];if(view==='alerts'&&!SRC.id)renderSearch()}).catch(()=>{})}
+}
+async function runSearch(words){
+  words=String(words||'').trim();if(words.length<2){toast('Type what job you are looking for.');return}
+  SRC.words=words;SRC.busy=true;SRC.res=[];SRC.id=null;SRC.plan=null;SRC.note='';SRC.failed=false;SRC.shown=15;SRC.pulling=false;renderSearch();
+  try{const d=await api('/api/search',{op:'search',words});SRC.id=d.id;SRC.plan=d.plan;SRC.res=d.results||[];SRC.pulling=d.pulling;SRC.note=d.note||'';SRC.recent=null;
+    if(SRC.pulling)pollSearch(d.id)}
+  catch(x){toast(x.message||'Search did not work.')}
+  SRC.busy=false;if(view==='alerts')renderSearch();
+}
+async function pollSearch(id){
+  const t0=Date.now();
+  while(SRC.id===id&&SRC.pulling&&Date.now()-t0<8*60e3){
+    await new Promise(r=>setTimeout(r,SRC.stage==='reading'?1500:5000));
+    if(SRC.id!==id)return;
+    try{const d=await api('/api/search',{op:'status',id});SRC.pulling=d.pulling;SRC.stage=d.stage||'';SRC.left=d.left||0;SRC.failed=!!d.failed;
+      const before=SRC.res.length;SRC.res=d.results||SRC.res;if(!d.pulling&&SRC.res.length>before&&view!=='alerts')toast(`${SRC.res.length} jobs found for "${SRC.words}"`)}
+    catch{SRC.stage=''}
+    if(view==='alerts')renderSearch();
+  }
+  if(SRC.id===id&&SRC.pulling){SRC.pulling=false;if(view==='alerts')renderSearch()}
+}
+async function markApplied(id){
+  const r=SRC.res.find(x=>x.id===id);if(!r)return;
+  try{const d=await api('/api/search',{op:'applied',id});r.applied=true;r.appliedCo='';SRC.ask=null;renderSearch();await pull(true);toast(`${r.co} is in My jobs as Applied`)}
+  catch(x){toast(x.message||'Could not save.')}
+}
+// Coming back after Apply: one small question, only if the job is not marked yet.
+let pendApply=null;
+function askApplied(){if(!pendApply||document.hidden)return;const p=pendApply;if(Date.now()-p.at<6000)return;pendApply=null;
+  const r=SRC.res.find(x=>x.id===p.id);if(!r||r.applied)return;SRC.ask={id:r.id,co:r.co};if(view==='alerts')renderSearch();else toast(`Did you apply to ${r.co}? Open Search to say.`)}
+document.addEventListener('visibilitychange',askApplied);window.addEventListener('focus',askApplied);
+$('#page').addEventListener('submit',e=>{if(e.target.id==='sForm'){e.preventDefault();runSearch($('#sIn').value)}});
 $('#page').addEventListener('click',e=>{
-  if(view!=='alerts')return;
+  if(view!=='alerts'||!REAL)return;
+  const t=sel=>e.target.closest(sel);let x;
+  if(x=t('[data-sopen]')){const id=+x.dataset.sopen;pendApply={id,at:Date.now()};api('/api/search',{op:'open',id}).catch(()=>{});return}
+  if(x=t('[data-sapplied]')){markApplied(+x.dataset.sapplied);return}
+  if(x=t('[data-sayes]')){markApplied(+x.dataset.sayes);return}
+  if(x=t('[data-sno]')){api('/api/search',{op:'not_applied',id:+x.dataset.sno}).catch(()=>{});SRC.ask=null;renderSearch();return}
+  if(x=t('[data-stip]')){const id=+x.dataset.stip;SRC.tip=SRC.tip===id?null:id;renderSearch();return}
+  if(t('[data-smore]')){SRC.shown+=15;renderSearch();return}
+  if(x=t('[data-srec]')){runSearch(x.dataset.srec);return}
+  if(x=t('[data-srun]')){runSearch(x.dataset.srun);return}
+  if(t('[data-ssave]')){api('/api/search',{op:'saved',add:SRC.words}).then(d=>{SRC.saved=d.rows;SRC.allowed=d.allowed;renderSearch();toast('Search saved')}).catch(x=>toast(x.message));return}
+  if(x=t('[data-sdel]')){api('/api/search',{op:'saved',remove:+x.dataset.sdel}).then(d=>{SRC.saved=d.rows;renderSearch()}).catch(()=>{});return}
+  if(t('[data-ssvt]')){if(SRC.saved){SRC.saved=null;renderSearch()}else api('/api/search',{op:'saved'}).then(d=>{SRC.saved=d.rows;SRC.allowed=d.allowed;renderSearch()}).catch(x=>toast(x.message));return}
+});
+$('#page').addEventListener('click',e=>{
+  if(view!=='alerts'||REAL)return;
   if(e.target.closest('[data-f]')){toast('Filters only. No CV needed.');return}
   const sr=e.target.closest('[data-src]');if(sr){srcTab=sr.dataset.src;renderAlerts();return}
   const s=e.target.closest('[data-skip]');if(s){takeAlert(s.dataset.skip,false);return}
@@ -890,7 +975,7 @@ function renderStatsReal(){
 
 /* login */
 function startApp(){
-  $('#login').hidden=true;$('#meName').textContent=REAL?ME:'Demo account';$('#meAv').textContent=(REAL?ME:'D')[0]||'G';renderGoogle();
+  $('#login').hidden=true;$('#foundLbl').textContent=REAL?'Search':'Found';$('#meName').textContent=REAL?ME:'Demo account';$('#meAv').textContent=(REAL?ME:'D')[0]||'G';renderGoogle();
   view='today';curJob=null;for(const k in threads)delete threads[k];
   setScope('main');show('today');
 }

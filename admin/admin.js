@@ -76,7 +76,7 @@ function showLogin(msg) {
 /* ---------- layout + routing ---------- */
 const PAGES = [
   ['overview', 'Overview'], ['funnel', 'User funnel'], ['agents', 'Agents'], ['ai', 'AI calls'], ['users', 'Users'], ['usage', 'Usage'], ['logs', 'App logs'],
-  ['sources', 'Data sources'], ['google', 'Gmail & Calendar'], ['vectors', 'Vector DB'], ['ab', 'A/B tests'], ['flags', 'Switches'], ['settings', 'Settings'],
+  ['search', 'Job search'], ['sources', 'Data sources'], ['google', 'Gmail & Calendar'], ['vectors', 'Vector DB'], ['ab', 'A/B tests'], ['flags', 'Switches'], ['settings', 'Settings'],
 ];
 let timer = null;
 function shell() {
@@ -307,6 +307,25 @@ const VIEWS = {
     m.innerHTML = head('Data sources', 'Every outside service the app talks to, with calls in the last 7 days. Job sites show up here once the search agent is built.') +
       table(['Source', 'What for', 'Status', 'Calls (7d)', 'Errors', 'Avg time'], sources.map(s => [`<b>${esc(s.name)}</b>${s.incoming ? ' <span class="faint">(calls us)</span>' : ''}`, `<span class="dim">${esc(s.what)}</span>`,
         s.status === 'live' ? pill('live', 'good') : pill('planned'), s.key === 'db' ? '<span class="faint">–</span>' : num(s.n), s.errors ? `<span class="lv-error">${num(s.errors)} (${pct(s.errors, s.n)})</span>` : (s.n ? '0' : '–'), ms(s.ms)]));
+  },
+
+  /* ---------- Job search ---------- */
+  async search(m) {
+    const d = await api('searches', { limit: 60 });
+    const intro = 'Each search: the user\'s words, the filters the search agent chose, and the top results. LinkedIn is asked (through Apify) only when nobody pulled the same search in the last 24 hours.';
+    if (!d.ready) { m.innerHTML = head('Job search', intro) + '<div class="card empty">No searches yet. The tables are made on the first search.</div>'; return; }
+    const n = d.n;
+    const f = x => { x = x || {}; return [x.linkedin_keywords, x.city || 'Israel', x.max_years != null ? `≤ ${x.max_years} yrs` : '', x.remote_only ? 'remote' : '', x.posted_days ? `${x.posted_days}d` : '']
+      .filter(Boolean).map(t => pill(t)).join(' ') + (x.meaning ? `<div class="faint">meaning: ${esc(x.meaning)}</div>` : '') + (x._candidates != null ? `<div class="faint">${num(x._candidates)} candidates · ${esc(x._how || '')} · db ${ms(x._db_ms)}</div>` : ''); };
+    m.innerHTML = head('Job search', intro) + `
+      <div class="tiles">${tile('Searches', num(n.searches7), 'last 7 days')}${tile('LinkedIn pulls', num(n.pulls7), 'last 7 days')}${tile('Apify cost', money(n.apify30), `${num(n.pulled30)} jobs · 30d`)}
+        ${tile('Saved jobs', num(n.jobs), `${num(n.embedded)} with vectors`)}${tile('HNSW', +n.hnsw ? 'on' : 'off', `avg search ${ms(n.ms7)} · db ${ms(n.dbms7)}`, '#vectors')}${tile('Applied from search', num(n.applied30), 'last 30 days')}</div>
+      <h2>Searches</h2>
+      ${table(['When', 'User', 'Words', 'Agent\'s filters', 'LinkedIn', 'Results', 'Time', 'Top results'], d.rows.map(r => [dt(r.at), esc(r.email || r.name || ''), `<b>${esc(r.words)}</b>`, f(r.filters),
+        r.pulled ? pill(r.status === 'pulling' ? 'pulling' : 'pulled', r.status === 'pulling' ? 'warn' : 'good') : '<span class="faint">saved jobs</span>', num(r.n), ms(r.ms), `<span class="dim">${esc(r.top || '')}</span>`]), 'No searches yet.')}
+      <h2>LinkedIn pulls (Apify)</h2>
+      ${table(['Started', 'Search', 'Where', 'Status', 'Jobs', 'Cost', 'Took'], d.runs.map(r => [dt(r.started_at), esc(r.words), esc(r.location), pill(r.status, r.status === 'done' ? 'good' : r.status === 'failed' ? 'bad' : 'warn') + (r.error ? ` <span class="faint">${esc(r.error)}</span>` : ''),
+        num(r.items), money(r.cost_usd), r.done_at ? ms(new Date(r.done_at) - new Date(r.started_at)) : '–']), 'No pulls yet.')}`;
   },
 
   /* ---------- Gmail & Calendar ---------- */
