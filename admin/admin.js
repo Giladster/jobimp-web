@@ -56,13 +56,51 @@ function bars(values, labels, fmt) {
   return `<div class="chart" id="${id}"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img">${rects}<line x1="0" y1="100" x2="100" y2="100" stroke="var(--line)" stroke-width="0.5" vector-effect="non-scaling-stroke"/></svg>
     <div class="tip"></div><div class="axis"><span>${esc(labels[0] || '')}</span><span>${esc(labels[labels.length - 1] || '')}</span></div></div>`;
 }
+/* Horizontal funnel: one shape per step, height = share of sign-ups. Hover shows details. */
+function funnelViz(steps, f) {
+  const n = steps.length, W = 1000, H = 220, mid = H / 2, sw = W / n, minH = 6;
+  const base = i => (i === 4 ? f.old7 : f.signed);
+  const hOf = v => (f.signed ? Math.max(minH, (v / f.signed) * H) : minH);
+  const hs = steps.map(([, v]) => hOf(v));
+  const shapes = steps.map(([, v], i) => {
+    const x0 = i * sw + (i ? 2 : 0), x1 = (i + 1) * sw - (i < n - 1 ? 2 : 0), h0 = hs[i], h1 = i < n - 1 ? hs[i + 1] : hs[i];
+    const op = (1 - i * 0.14).toFixed(2);
+    return `<path d="M${x0},${mid - h0 / 2} L${x1},${mid - h1 / 2} L${x1},${mid + h1 / 2} L${x0},${mid + h0 / 2} Z" fill="var(--accent)" opacity="${op}" data-i="${i}" class="fseg"/>`;
+  }).join('');
+  const id = 'f' + Math.random().toString(36).slice(2);
+  setTimeout(() => {
+    const el = document.getElementById(id); if (!el) return;
+    const tip = el.querySelector('.ftip');
+    el.querySelectorAll('[data-i]').forEach(r => {
+      const i = +r.dataset.i, [t, v, s] = steps[i];
+      const show = e => {
+        const prev = i ? steps[i - 1][1] : null, box = el.getBoundingClientRect();
+        el.querySelectorAll('.fseg').forEach(p => p.classList.toggle('dimmed', +p.dataset.i !== i));
+        tip.innerHTML = `<b>${esc(t)}</b><div class="dim">${esc(s)}</div>
+          <div class="frow"><span>Users</span><b>${num(v)}</b></div>
+          ${i ? `<div class="frow"><span>${i === 4 ? 'Of users 7+ days old' : 'Of all sign-ups'}</span><b>${pct(v, base(i))}</b></div>` : ''}
+          ${i && i < 4 ? `<div class="frow"><span>From step before</span><b>${pct(v, prev)}</b></div><div class="frow"><span>Dropped here</span><b>${num(Math.max(0, prev - v))}</b></div>` : ''}`;
+        tip.style.display = 'block';
+        const x = Math.min(Math.max(e.clientX - box.left, 90), box.width - 90);
+        tip.style.left = x + 'px'; tip.style.top = (e.clientY - box.top - 14) + 'px';
+      };
+      r.addEventListener('mousemove', show);
+      r.addEventListener('mouseleave', () => { tip.style.display = 'none'; el.querySelectorAll('.fseg').forEach(p => p.classList.remove('dimmed')); });
+    });
+  });
+  const cols = steps.map(([t, v], i) => `<div data-i="${i}"><div class="fname">${esc(t)}</div><div class="fnum">${num(v)}</div><div class="faint">${i ? pct(v, base(i)) : '100%'}</div></div>`).join('');
+  return `<div class="fwrap"><div class="ffunnel" id="${id}"><div class="fcols">${cols}</div>
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="User funnel">${shapes}</svg><div class="ftip"></div></div></div>`;
+}
 const chartCard = (title, total, values, labels, fmt) => `<div class="card"><div class="row"><b class="grow">${esc(title)}</b><span class="dim">${esc(total)}</span></div><div style="margin-top:12px">${bars(values, labels, fmt)}</div></div>`;
 
 /* ---------- login ---------- */
 function showLogin(msg) {
   app.innerHTML = `<form class="login" id="lf"><h1>JobImp Admin</h1>
-    <input type="password" id="pw" placeholder="Admin password" autocomplete="current-password" autofocus>
-    <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="rem" checked> Stay signed in for 30 days</label>
+    <a class="gbtn" href="/api/login?google=1">Sign in with Google</a>
+    <div class="faint" style="text-align:center;font-size:12px">or your JobImp app password</div>
+    <input type="password" id="pw" placeholder="JobImp password" autocomplete="current-password">
+    <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="rem" checked> Stay signed in</label>
     <button class="primary">Sign in</button><div class="err" id="lerr">${esc(msg || '')}</div></form>`;
   $('#lf').onsubmit = async e => {
     e.preventDefault();
@@ -78,9 +116,9 @@ const PAGES = [
   ['overview', 'Overview'], ['funnel', 'User funnel'], ['agents', 'Agents'], ['ai', 'AI calls'], ['users', 'Users'], ['usage', 'Usage'], ['logs', 'App logs'],
   ['search', 'Job search'], ['sources', 'Data sources'], ['google', 'Gmail & Calendar'], ['vectors', 'Vector DB'], ['ab', 'A/B tests'], ['flags', 'Switches'], ['settings', 'Settings'],
 ];
-let timer = null;
+let timer = null, CODE = '';
 function shell() {
-  app.innerHTML = `<div class="shell"><nav><div class="brand">JobImp <span>Admin</span></div>
+  app.innerHTML = `<div class="shell"><nav><div class="brand">JobImp <span>Admin</span></div>${CODE === 'main' ? '<span class="pill good envtag">LIVE</span>' : '<span class="pill warn envtag">DEV</span>'}
     ${PAGES.map(([k, t]) => `<a href="#${k}" data-k="${k}">${t}</a>`).join('')}
     <a href="#" class="out" id="out">Sign out</a></nav><main id="main"></main></div>`;
   $('#out').onclick = async e => { e.preventDefault(); await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"logout":true}' }); showLogin(); };
@@ -137,10 +175,8 @@ const VIEWS = {
     ];
     m.innerHTML = head('User funnel', 'Where users drop off, from sign-up to coming back.') + `
       <div class="row" style="margin-bottom:16px">${[[0, 'All time'], [90, 'Joined last 90 days'], [30, 'Last 30 days'], [7, 'Last 7 days']].map(([d, t]) => `<button class="${d === days ? 'primary' : ''}" onclick="location.hash='funnel/${d}'">${t}</button>`).join('')}</div>
-      <div class="card funnel">${steps.map(([t, v, s], i) => `<div class="step"><div><b>${t}</b><div class="faint" style="font-size:11px">${s}</div></div>
-        <div class="bar"><i style="width:${f.signed ? Math.max(0.5, (v / f.signed) * 100) : 0}%"></i></div>
-        <div style="text-align:right"><b>${num(v)}</b> <span class="dim">${i ? pct(v, i === 4 ? f.old7 : f.signed) : ''}</span></div></div>`).join('')}</div>
-      <p class="faint">The % is out of all sign-ups. "Came back" counts users who opened the app on day 7 or later after joining (tracked from now on).</p>`;
+      <div class="card">${funnelViz(steps, f)}</div>
+      <p class="faint">Hover a step for details. Size = share of all sign-ups. "Came back" counts users who opened the app on day 7 or later after joining (tracked from now on).</p>`;
   },
 
   /* ---------- Agents ---------- */
@@ -429,7 +465,7 @@ const VIEWS = {
       ${[...rows, { model: '', input: '', output: '', cache_read: '', cache_write: '' }].map(p => `<tr data-m="${esc(p.model)}"><td><input name="model" value="${esc(p.model)}" ${p.model ? 'readonly' : 'placeholder="claude-…"'} style="width:190px"></td>
         ${['input', 'output', 'cache_read', 'cache_write'].map(k => `<td><input name="${k}" type="number" step="any" min="0" value="${esc(p[k])}" style="width:90px"></td>`).join('')}
         <td class="row"><button data-act="save">${p.model ? 'Save' : 'Add'}</button>${p.model ? '<button data-act="del" class="link">Delete</button>' : ''}</td></tr>`).join('')}</tbody></table></div>
-      <h2>This admin app</h2><div class="card dim">Its own site, same database as the app. Settings live in its Vercel project: ADMIN_PASSWORD, DATABASE_URL, ANTHROPIC_API_KEY (for the prompt test box). Logs kept 30 days, AI calls 90 days.</div>`;
+      <h2>This admin app</h2><div class="card dim">Its own site, same database as the app. Sign in with Google (your JobImp admin account) or the JobImp app password. Settings live in its Vercel project: ADMIN_SSO_SECRET, DATABASE_URL. Logs kept 30 days, AI calls 90 days.</div>`;
     $('#rows').onclick = async e => {
       const b = e.target.closest('button[data-act]'); if (!b) return;
       const tr = b.closest('tr'), v = k => tr.querySelector(`[name=${k}]`).value;
@@ -490,10 +526,6 @@ function agentCard(a, s, t, versions, models) {
         <label>Note<input name="note" placeholder="What changed?"></label></div>
       <label>Prompt (system prompt)${a.agent === 'agent' ? ' · the app adds the user\'s jobs and email log after it' : ''}<textarea name="prompt" rows="18">${esc(a.prompt || '')}</textarea></label>
       <div class="row" style="margin-top:10px"><button class="primary" data-act="save" data-live="1">Save and make live</button><button data-act="save">Save, not live (for an A/B test)</button><span class="grow"></span><span class="faint" data-len></span></div>
-      <h2 style="margin-top:20px">Test before saving</h2>
-      <label>Test message (what the user or app would send)<textarea name="tin" rows="4" placeholder="${a.agent === 'agent' ? 'e.g. Which companies did not reply to me?' : 'Paste an example input'}"></textarea></label>
-      <div class="row" style="margin-top:8px"><button data-act="test">Run test</button><span class="faint">Uses the prompt above. Costs a few cents. The test has no user data unless you paste it.</span></div>
-      <div data-out></div>
       <h2>Versions</h2>
       <div class="tablewrap"><table><thead><tr><th>#</th><th>When</th><th>By</th><th>Model</th><th>Effort</th><th>Note</th><th></th></tr></thead><tbody>
       ${versions.map(v => `<tr><td>${v.id}</td><td>${dt(v.created_at)}</td><td>${esc(v.by || '')}</td><td class="mono">${esc(v.model.replace('claude-', ''))}</td><td>${esc(v.effort)}</td><td>${esc(v.note || '')}</td>
@@ -610,6 +642,6 @@ async function openVectors(t) {
 /* ---------- start ---------- */
 (async () => {
   const r = await fetch('/api/login').then(x => x.json()).catch(() => ({}));
-  if (!r.ok) return showLogin(r.ready === false ? 'ADMIN_PASSWORD is not set in Vercel yet.' : '');
-  shell(); route();
+  if (!r.ok) return showLogin(r.ready === false ? 'The admin is not set up in Vercel yet.' : /login=failed/.test(location.search) ? 'Google sign-in did not work. Try again.' : '');
+  CODE = r.code || ''; shell(); route();
 })();

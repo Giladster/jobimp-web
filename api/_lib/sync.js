@@ -205,6 +205,8 @@ async function classifyAndApply(user, items) {
         else did = `${j.co}: already up to date`;
       }
     }
+    // Privacy: an email or event that is not about a job leaves no trace (no sender, no subject in the log).
+    if (!r.job_related) continue;
     logs.push([r.src, r.date, String(r.from || '').slice(0, 200), String(r.subject || '').slice(0, 300),
       JSON.stringify({ did, company: r.company || '', role: r.role || '', kind: r.kind || 'none', note: r.note || '', why: r.why || '', id: r.extId || '' })]);
   }

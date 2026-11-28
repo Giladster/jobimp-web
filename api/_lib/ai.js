@@ -53,8 +53,9 @@ async function withClaude(items, known, uid) {
   if (!client) { const Anthropic = require('@anthropic-ai/sdk'); client = new Anthropic(); }
   const { zodOutputFormat } = require('@anthropic-ai/sdk/helpers/zod');
   const cfg = await O.agentConfig('email_reader', DEF, uid);
-  // Admin log keeps only the envelope (sender + subject), never the email body.
-  const input = items.map(x => `${x.i}. ${x.type === 'calendar' ? 'Calendar' : x.sent ? 'Sent email' : 'Email'} | ${x.from} | ${x.subject}`).join('\n');
+  // Admin log keeps only the envelope (sender + subject) of job emails, never the body. Emails that are not about a job leave no trace.
+  const line = (x, keep) => `${x.i}. ${x.type === 'calendar' ? 'Calendar' : x.sent ? 'Sent email' : 'Email'}${keep ? ` | ${x.from} | ${x.subject}` : ' (not about a job, not kept)'}`;
+  let input = `${items.length} items`;
   const t0 = Date.now();
   let r;
   try {
@@ -66,7 +67,10 @@ async function withClaude(items, known, uid) {
       messages: [{ role: 'user', content: render(items, known) }],
     });
   } catch (e) { await O.logAI({ agent: 'email_reader', cfg, uid, ms: Date.now() - t0, ok: false, error: e.message, input }); throw e; }
-  await O.logAI({ agent: 'email_reader', cfg, uid, usage: r.usage, ms: Date.now() - t0, input, output: r.parsed_output ? JSON.stringify(r.parsed_output.items) : `(no answer: ${r.stop_reason})`, meta: { items: items.length, stop: r.stop_reason } });
+  const job = new Set((r.parsed_output?.items || []).filter(o => o.job_related).map(o => o.i));
+  input = items.map(x => line(x, job.has(x.i))).join('\n');
+  const output = r.parsed_output ? JSON.stringify(r.parsed_output.items.filter(o => o.job_related)) : `(no answer: ${r.stop_reason})`;
+  await O.logAI({ agent: 'email_reader', cfg, uid, usage: r.usage, ms: Date.now() - t0, input, output, meta: { items: items.length, job_related: job.size, stop: r.stop_reason } });
   if (r.stop_reason === 'refusal' || !r.parsed_output) return items.map(x => ({ i: x.i, job_related: false }));
   return r.parsed_output.items;
 }
