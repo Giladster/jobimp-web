@@ -3,6 +3,7 @@
 // plus "watch", which asks Google to ping us when something new arrives (changes nothing).
 const { q, err } = require('./db');
 const { encrypt, decrypt } = require('./auth');
+const O = require('./obs');
 
 const SCOPES = [
   'openid', 'email', 'profile',
@@ -27,11 +28,14 @@ function authUrl(redirectUri, state) {
 }
 
 async function tokenCall(params) {
+  const t0 = Date.now();
   const r = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_id: process.env.GOOGLE_CLIENT_ID, client_secret: process.env.GOOGLE_CLIENT_SECRET, ...params }),
   });
   const d = await r.json().catch(() => ({}));
+  O.count('google_signin', '', r.ok, Date.now() - t0);
+  if (!r.ok) O.log('warn', 'google', `Google sign-in token call failed: ${d.error || r.status}`);
   if (!r.ok) throw err(r.status === 400 ? 401 : 502, d.error === 'invalid_grant' ? 'Google sign-in expired. Please connect Gmail again.' : 'Google did not accept the sign-in.');
   return d;
 }
@@ -60,10 +64,13 @@ async function gapi(user, url, { method = 'GET', json } = {}) {
   const tok = await accessToken(user);
   // Google limits reads per minute. When it says "too fast", wait a little and try again (up to 3 times).
   for (let tryN = 0; ; tryN++) {
+    const t0 = Date.now(), src = url.startsWith(CAL) ? 'calendar' : 'gmail';
     const r = await fetch(url, { method, headers: { Authorization: 'Bearer ' + tok, ...(json ? { 'Content-Type': 'application/json' } : {}) }, body: json ? JSON.stringify(json) : undefined });
+    O.count(src, user.id, r.ok, Date.now() - t0);
     if (r.status === 204) return {};
     const d = await r.json().catch(() => ({}));
     if (r.ok) return d;
+    O.log(r.status === 429 || r.status === 404 ? 'info' : 'warn', src, `Google ${src} ${r.status}: ${d.error?.message || ''}`, { url: url.split('?')[0].replace(/\/(messages|events)\/[^/]+/, '/$1/…') }, user.id);
     const tooFast = r.status === 429 || (r.status === 403 && /rate|quota/i.test(JSON.stringify(d.error || '')));
     if (tooFast && tryN < 3) { await new Promise(ok => setTimeout(ok, [2000, 5000, 10000][tryN])); continue; }
     const e = tooFast ? err(429, 'Google asked us to slow down. Continuing in a moment…') : err(r.status, d.error?.message || 'Google request failed');

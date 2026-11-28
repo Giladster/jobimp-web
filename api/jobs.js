@@ -44,7 +44,7 @@ module.exports = A.handle(async (req, res) => {
   if (req.method === 'GET') {
     // Catch up with Gmail and Calendar when the app asks (at most every 2 minutes).
     if (req.query?.fresh && user.refresh_enc && !user.import_state && (!user.last_sync || Date.now() - new Date(user.last_sync) > 120e3)) {
-      try { await S.catchUp(user); } catch (e) { console.error('catch up failed', e.message); }
+      try { await S.catchUp(user); } catch (e) { console.error('catch up failed', e.message); require('./_lib/obs').log('error', 'sync', `Gmail/Calendar catch up failed: ${e.message}`); }
     }
     // One email (read only), shown when you tap a timeline step.
     if (req.query?.mail) {

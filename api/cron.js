@@ -2,6 +2,7 @@
 const { q } = require('./_lib/db');
 const A = require('./_lib/auth');
 const S = require('./_lib/sync');
+const O = require('./_lib/obs');
 
 module.exports = A.handle(async (req, res) => {
   const auth = String(req.headers.authorization || '');
@@ -14,8 +15,13 @@ module.exports = A.handle(async (req, res) => {
       if ((u.gmail_watch_exp || 0) < soon || (u.push_base && (u.cal_exp || 0) < soon)) w = await S.startWatches(u, u.push_base);
       const n = await S.catchUp(u);
       report.push({ user: u.id, renewed: w, updates: n });
-    } catch (e) { report.push({ user: u.id, error: e.message }); }
+    } catch (e) { report.push({ user: u.id, error: e.message }); O.log('error', 'cron', `Daily renew failed: ${e.message}`, null, u.id); }
   }
   await q(`delete from ai_log where at < now() - interval '60 days'`).catch(() => {});
+  // Admin data: logs 30 days, AI calls 90 days, outside-call counts 1 year.
+  await q(`delete from app_logs where at < now() - interval '30 days'`).catch(() => {});
+  await q(`delete from ai_calls where at < now() - interval '90 days'`).catch(() => {});
+  await q(`delete from api_calls where day < current_date - 365`).catch(() => {});
+  O.log('info', 'cron', `Daily run: ${report.length} users`, { report });
   return res.status(200).json({ ok: true, report });
 });

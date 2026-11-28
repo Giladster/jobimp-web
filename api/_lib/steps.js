@@ -2,6 +2,7 @@
 // and says which step each item is part of, and the day that step really happened
 // (the meeting day, not the day the invite was sent). Steps you added or edited yourself are never changed.
 const { z } = require('zod');
+const O = require('./obs');
 const { q } = require('./db');
 const { getMessage, gapi, CAL } = require('./google');
 const { hasKey, STEPS, MODEL } = require('./ai');
@@ -17,15 +18,25 @@ Work out the real story of the process, then for each item return:
 - day: "YYYY-MM-DD", the day this step really happened. For a meeting, the day the meeting took place (after any reschedule), not the day the email was sent. For anything else, the item's own date.
 Return one entry per item, with the same i.`;
 
+const DEF = { name: 'Steps builder', job: "Reads all of one job's emails and invites together and puts each one on the right timeline step (HR, test, manager...) with the day it really happened.",
+  kind: 'Single AI task (no tools)', tools: [], prompt: SYSTEM, model: MODEL, effort: 'low', max_tokens: 4000 };
+
 let client = null;
-async function askClaude(text) {
+async function askClaude(text, uid, label) {
   if (!client) { const Anthropic = require('@anthropic-ai/sdk'); client = new Anthropic(); }
   const { zodOutputFormat } = require('@anthropic-ai/sdk/helpers/zod');
-  const r = await client.messages.parse({
-    model: MODEL, max_tokens: 4000, system: SYSTEM,
-    output_config: { effort: 'low', format: zodOutputFormat(Out) },
-    messages: [{ role: 'user', content: text }],
-  });
+  const cfg = await O.agentConfig('steps', DEF, uid);
+  const t0 = Date.now();
+  let r;
+  try {
+    r = await client.messages.parse({
+      model: cfg.model, max_tokens: cfg.max_tokens, system: cfg.prompt,
+      output_config: { effort: cfg.effort, format: zodOutputFormat(Out) },
+      messages: [{ role: 'user', content: text }],
+    });
+  } catch (e) { await O.logAI({ agent: 'steps', cfg, uid, ms: Date.now() - t0, ok: false, error: e.message, input: label }); throw e; }
+  // Admin log keeps the timeline lines only (no email bodies).
+  await O.logAI({ agent: 'steps', cfg, uid, usage: r.usage, ms: Date.now() - t0, input: label, output: r.parsed_output ? JSON.stringify(r.parsed_output.items) : `(no answer: ${r.stop_reason})`, meta: { stop: r.stop_reason } });
   return r.stop_reason === 'refusal' || !r.parsed_output ? null : r.parsed_output.items;
 }
 
@@ -64,7 +75,8 @@ async function orderJob(user, j) {
       const who = m.s === 'you' ? ' (added by the user, step ' + (m.t || '?') + ')' : m.s === 'agent' ? ' (a note)' : '';
       blocks.push(`<item i="${i}" date="${iso(x.d)}">\nTimeline line: ${x.t[1]}${who}${body ? '\n' + body : ''}\n</item>`);
     }
-    const out = await askClaude(`Company: ${j.co}\nRole: ${j.role}\n\n${blocks.join('\n\n')}`);
+    const label = `Job ${j.id}: ${j.co} / ${j.role || '?'}\n` + list.map((x, i) => `${i}. ${iso(x.d)} ${x.t[1]}`).join('\n');
+    const out = await askClaude(`Company: ${j.co}\nRole: ${j.role}\n\n${blocks.join('\n\n')}`, user.id, label);
     if (!out) return false;
     const byI = new Map(out.map(o => [o.i, o]));
     list.forEach((x, i) => {
@@ -93,4 +105,4 @@ async function stepsLeft(user) {
   return rows[0].n;
 }
 
-module.exports = { orderNext, orderJob, stepsLeft };
+module.exports = { orderNext, orderJob, stepsLeft, DEF };

@@ -182,7 +182,7 @@ async function classifyAndApply(user, items) {
   const jobs = await loadJobs(user);
   const known = [...new Set(jobs.filter(j => !j.removed).map(j => j.co))];
   const batches = []; for (let i = 0; i < items.length; i += 8) batches.push(items.slice(i, i + 8).map((x, k) => ({ ...x, i: k })));
-  const results = (await pool(batches, 3, b => classify(b, known))).flat();
+  const results = (await pool(batches, 3, b => classify(b, known, user.id))).flat();
   results.sort((a, b) => a.date - b.date);
   let n = 0; const logs = [];
   const byContact = contactMatcher(jobs);
@@ -287,7 +287,7 @@ async function processEvents(user, events) {
     // Canceled meetings: mark the matching job.
     const canceled = todo.filter(x => x.cancelled);
     if (canceled.length) {
-      const res = await classify(canceled.map((x, i) => ({ ...x, i })), []);
+      const res = await classify(canceled.map((x, i) => ({ ...x, i })), [], user.id);
       const jobs = await loadJobs(user);
       for (const r of res) if (r.company) { if (await applyEvent(user, { ...r, kind: 'canceled', note: 'An interview was canceled', date: new Date(), interview_at: null }, jobs)) n++; }
     }

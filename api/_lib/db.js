@@ -106,7 +106,45 @@ create table if not exists job_threads (
   user_id text not null references users(id) on delete cascade,
   thread_id text not null,
   primary key (user_id, thread_id)
-);`;
+);
+-- Admin app (kept in sync with admin/api/_db.js)
+alter table users add column if not exists last_seen timestamptz;
+alter table users add column if not exists disabled boolean not null default false;
+alter table users add column if not exists admin_note text;
+create table if not exists user_days (user_id text not null, day date not null, primary key (user_id, day));
+create table if not exists ai_calls (
+  id bigserial primary key, at timestamptz not null default now(), user_id text, agent text not null, model text,
+  version_id int, ab text, input_tokens int not null default 0, output_tokens int not null default 0,
+  cache_read int not null default 0, cache_write int not null default 0, ms int, ok boolean not null default true,
+  error text, input text, output text, meta jsonb
+);
+create index if not exists ai_calls_at on ai_calls (at desc);
+create index if not exists ai_calls_user on ai_calls (user_id, id desc);
+create table if not exists app_logs (
+  id bigserial primary key, at timestamptz not null default now(), level text not null, source text not null,
+  user_id text, msg text not null, meta jsonb
+);
+create index if not exists app_logs_at on app_logs (at desc);
+create index if not exists app_logs_user on app_logs (user_id, id desc);
+create table if not exists api_calls (
+  day date not null, source text not null, user_id text not null default '', n int not null default 0,
+  errors int not null default 0, ms bigint not null default 0, primary key (day, source, user_id)
+);
+create table if not exists agent_settings (
+  agent text primary key, name text, job text, kind text, tools jsonb, version_id int, updated_at timestamptz not null default now()
+);
+create table if not exists agent_versions (
+  id serial primary key, agent text not null, prompt text not null, model text not null, effort text not null default 'low',
+  max_tokens int not null default 4000, note text, by text, from_code boolean not null default false, code_hash text,
+  created_at timestamptz not null default now()
+);
+create table if not exists ab_tests (
+  id serial primary key, name text not null, agent text not null, b_version_id int not null, percent int not null default 50,
+  status text not null default 'running', note text, created_at timestamptz not null default now(), ended_at timestamptz
+);
+create table if not exists flags (key text primary key, enabled boolean not null default false, percent int not null default 100, note text, updated_at timestamptz not null default now());
+create table if not exists prices (model text primary key, input numeric not null, output numeric not null, cache_read numeric not null, cache_write numeric not null);
+insert into prices values ('claude-opus-5-5', 4, 20, 0.2, 5), ('claude-sonnet-5-5', 2, 10, 0.1, 2.5), ('claude-haiku-5-5', 0.1, 0.5, 0.01, 0.125), ('claude-fable-5-2', 8, 40, 0.2, 10) on conflict do nothing;`;
 
 async function q(text, params) {
   const p = getPool();

@@ -1,6 +1,7 @@
 // Reads job emails and calendar events and says what happened (applied, interview, rejected...).
 // Needs ANTHROPIC_API_KEY. Without it nothing is read (simple word rules made wrong jobs from recruiter names).
 const { z } = require('zod');
+const O = require('./obs');
 
 const MODEL = 'claude-opus-5-5';
 const KINDS = ['applied', 'invited', 'scheduled', 'assignment', 'rejected', 'offer', 'update', 'submitted', 'followup', 'replied', 'none'];
@@ -43,29 +44,41 @@ function render(items, known) {
   ).join('\n\n');
 }
 
+// What the admin app shows and can change (prompt, model, effort, max tokens).
+const DEF = { name: 'Email reader', job: 'Reads new job emails and calendar invites and says what happened (applied, interview, rejected...) and which company.',
+  kind: 'Single AI task (no tools)', tools: [], prompt: SYSTEM, model: MODEL, effort: 'low', max_tokens: 4000 };
+
 let client = null;
-async function withClaude(items, known) {
+async function withClaude(items, known, uid) {
   if (!client) { const Anthropic = require('@anthropic-ai/sdk'); client = new Anthropic(); }
   const { zodOutputFormat } = require('@anthropic-ai/sdk/helpers/zod');
-  const r = await client.messages.parse({
-    model: MODEL,
-    max_tokens: 4000,
-    system: SYSTEM,
-    output_config: { effort: 'low', format: zodOutputFormat(Result) },
-    messages: [{ role: 'user', content: render(items, known) }],
-  });
+  const cfg = await O.agentConfig('email_reader', DEF, uid);
+  // Admin log keeps only the envelope (sender + subject), never the email body.
+  const input = items.map(x => `${x.i}. ${x.type === 'calendar' ? 'Calendar' : x.sent ? 'Sent email' : 'Email'} | ${x.from} | ${x.subject}`).join('\n');
+  const t0 = Date.now();
+  let r;
+  try {
+    r = await client.messages.parse({
+      model: cfg.model,
+      max_tokens: cfg.max_tokens,
+      system: cfg.prompt,
+      output_config: { effort: cfg.effort, format: zodOutputFormat(Result) },
+      messages: [{ role: 'user', content: render(items, known) }],
+    });
+  } catch (e) { await O.logAI({ agent: 'email_reader', cfg, uid, ms: Date.now() - t0, ok: false, error: e.message, input }); throw e; }
+  await O.logAI({ agent: 'email_reader', cfg, uid, usage: r.usage, ms: Date.now() - t0, input, output: r.parsed_output ? JSON.stringify(r.parsed_output.items) : `(no answer: ${r.stop_reason})`, meta: { items: items.length, stop: r.stop_reason } });
   if (r.stop_reason === 'refusal' || !r.parsed_output) return items.map(x => ({ i: x.i, job_related: false }));
   return r.parsed_output.items;
 }
 
 const hasKey = () => !!process.env.ANTHROPIC_API_KEY;
 
-async function classify(items, known) {
+async function classify(items, known, uid) {
   if (!items.length) return [];
   if (!hasKey()) throw Object.assign(new Error('The AI key is not set yet.'), { status: 503 });
-  const out = await withClaude(items, known);
+  const out = await withClaude(items, known, uid);
   const byI = new Map(out.map(o => [o.i, o]));
   return items.map(x => ({ ...x, ...(byI.get(x.i) || { job_related: false }) }));
 }
 
-module.exports = { classify, hasKey, KINDS, STEPS, MODEL };
+module.exports = { classify, hasKey, KINDS, STEPS, MODEL, DEF };

@@ -6,6 +6,7 @@ const A = require('./_lib/auth');
 const J = require('./_lib/jobops');
 const { hasKey } = require('./_lib/ai');
 const { linkOld } = require('./_lib/linkold');
+const O = require('./_lib/obs');
 
 const MODEL = 'claude-opus-5-5';
 const SL = { saved: 'Saved', applied: 'Applied', interview: 'In process', offer: 'Offer', closed: 'Closed' };
@@ -210,6 +211,9 @@ function describe(c, byId) {
   return c.name;
 }
 
+const DEF = () => ({ name: 'Agent (chat)', job: 'The chat helper. Knows all the user\'s jobs and what was read from Gmail and Calendar, answers questions and changes jobs when asked (with undo).',
+  kind: 'Agent with tools', tools: TOOLS.map(t => t.name), prompt: SYSTEM, model: MODEL, effort: 'low', max_tokens: 1500 });
+
 let client = null;
 
 module.exports = A.handle(async (req, res) => {
@@ -267,18 +271,29 @@ module.exports = A.handle(async (req, res) => {
   }
 
   if (!client) { const Anthropic = require('@anthropic-ai/sdk'); client = new Anthropic(); }
-  const system = [{ type: 'text', text: SYSTEM }, { type: 'text', text: context(user, jobs, removed, log, focus), cache_control: { type: 'ephemeral' } }];
+  const cfg = await O.agentConfig('agent', DEF(), user.id);
+  const system = [{ type: 'text', text: cfg.prompt }, { type: 'text', text: context(user, jobs, removed, log, focus), cache_control: { type: 'ephemeral' } }];
   const cs = changeSet(user, ask);
   let text = '';
+  // Admin log: the user's question and the answer, tokens of all steps added up, and the tools used.
+  const t0 = Date.now(), usage = {}, used = [];
+  let steps = 0;
+  const done = (out, ok = true, error) => O.logAI({ agent: 'agent', cfg, uid: user.id, usage, ms: Date.now() - t0, ok, error, input: ask, output: out, meta: { steps, tools: used, mode: plan ? 'ask first' : 'auto', page: sc?.view || null } });
   for (let step = 0; step < 6; step++) {
-    const r = await client.messages.create({ model: MODEL, max_tokens: 1500, system, tools: TOOLS, output_config: { effort: 'low' }, messages: msgs });
+    let r;
+    try { r = await client.messages.create({ model: cfg.model, max_tokens: cfg.max_tokens, system, tools: TOOLS, output_config: { effort: cfg.effort }, messages: msgs }); }
+    catch (e) { await done(text, false, e.message); throw e; }
+    steps++; O.addUsage(usage, r.usage);
     text = r.content.filter(c => c.type === 'text').map(c => c.text).join('').trim();
     const calls = r.content.filter(c => c.type === 'tool_use');
+    used.push(...calls.map(c => c.name));
     if (r.stop_reason !== 'tool_use' || !calls.length) break;
     if (plan && !cs.done.length) {
       // Plan mode: show what would be done and wait for the user's OK.
       const steps = calls.map(c => describe(c, byId));
-      return res.status(200).json({ text: 'Here is my plan:\n' + steps.map((s, i) => `${i + 1}. ${s}`).join('\n'), plan: calls.map(c => ({ name: c.name, input: c.input })) });
+      const out = 'Here is my plan:\n' + steps.map((s, i) => `${i + 1}. ${s}`).join('\n');
+      await done(out);
+      return res.status(200).json({ text: out, plan: calls.map(c => ({ name: c.name, input: c.input })) });
     }
     msgs.push({ role: 'assistant', content: r.content });
     const results = [];
@@ -289,5 +304,8 @@ module.exports = A.handle(async (req, res) => {
     msgs.push({ role: 'user', content: results });
   }
   const undoId = await cs.save();
-  return res.status(200).json({ text: text || (cs.done.length ? cs.done.join('\n') : 'Sorry, I could not answer that. Try asking another way.'), changed: cs.items.length > 0, undoId, changes: cs.items });
+  const answer = text || (cs.done.length ? cs.done.join('\n') : 'Sorry, I could not answer that. Try asking another way.');
+  await done(answer);
+  return res.status(200).json({ text: answer, changed: cs.items.length > 0, undoId, changes: cs.items });
 });
+module.exports.DEF = DEF;

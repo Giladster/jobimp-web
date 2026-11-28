@@ -1,6 +1,7 @@
 // Sessions (signed cookie), Gilad's password account, and token encryption.
 const crypto = require('crypto');
 const { q, err } = require('./db');
+const O = require('./obs');
 
 const COOKIE = 'jobimp_s';
 const sha = s => crypto.createHash('sha256').update(s).digest();
@@ -40,6 +41,12 @@ async function requireUser(req) {
   if (!uid) throw err(401, 'Please sign in.');
   const { rows } = await q('select * from users where id=$1', [uid]);
   if (!rows[0]) throw err(401, 'Please sign in.');
+  O.setUser(uid);
+  if (rows[0].disabled) throw err(403, 'This account is paused. Please contact JobImp support.');
+  // For the admin app: last visit, and which days the user came (at most one write every 5 minutes).
+  if (!rows[0].last_seen || Date.now() - new Date(rows[0].last_seen) > 300e3) {
+    await q(`with u as (update users set last_seen=now() where id=$1 returning id) insert into user_days (user_id, day) select id, (now() at time zone 'Asia/Jerusalem')::date from u on conflict do nothing`, [uid]).catch(() => {});
+  }
   return rows[0];
 }
 
@@ -92,14 +99,17 @@ async function body(req) {
 }
 
 function handle(fn) {
-  return async (req, res) => {
+  return (req, res) => O.run(req, async () => {
     res.setHeader('Cache-Control', 'no-store');
+    // Save this request's logs just before the reply goes out (the server may stop right after).
+    const end = res.end.bind(res);
+    res.end = (...a) => { O.flush(res.statusCode).catch(() => {}).finally(() => end(...a)); return res; };
     try { await fn(req, res); }
     catch (e) {
-      if (!e.status) console.error(e);
+      if (!e.status) { console.error(e); O.log('error', 'api', e.message || String(e), { stack: String(e.stack || '').slice(0, 3000) }); }
       if (!res.headersSent) res.status(e.status || 500).json({ error: e.status ? e.message : 'Something went wrong on the server.' });
     }
-  };
+  });
 }
 
 module.exports = { sessionUser, setSession, clearSession, requireUser, legacyToken, ensureGilad, encrypt, decrypt, signValue, readValue, checkSecret, same, body, handle };

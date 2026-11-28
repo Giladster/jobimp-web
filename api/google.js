@@ -4,11 +4,12 @@ const { q } = require('./_lib/db');
 const A = require('./_lib/auth');
 const G = require('./_lib/google');
 const S = require('./_lib/sync');
+const O = require('./_lib/obs');
 
 const go = (res, to) => { res.statusCode = 302; res.setHeader('Location', to); res.end(); };
 
 module.exports = A.handle(async (req, res) => {
-  try { await connect(req, res); } catch (e) { console.error('google sign-in failed', e.message); if (!res.headersSent) go(res, '/?google=failed'); }
+  try { await connect(req, res); } catch (e) { console.error('google sign-in failed', e.message); O.log('error', 'google', `Google sign-in failed: ${e.message}`); if (!res.headersSent) go(res, '/?google=failed'); }
 });
 
 async function connect(req, res) {
@@ -41,6 +42,7 @@ async function connect(req, res) {
   if (!uid) {
     uid = 'g_' + g.sub;
     await q(`insert into users (id, name) values ($1, $2) on conflict do nothing`, [uid, g.name || (g.email || '').split('@')[0]]);
+    O.log('info', 'signup', `New user signed up with Google: ${g.email}`, { email: g.email }, uid);
   }
   const { rows: cur } = await q('select * from users where id=$1', [uid]);
   const u = cur[0];
@@ -52,6 +54,7 @@ async function connect(req, res) {
   const { rows } = await q('select * from users where id=$1', [uid]);
   G.remember(rows[0], g.access, g.exp);
   await S.startWatches(rows[0], base);
+  O.log('info', 'google', `${fresh ? 'Gmail connected' : 'Signed in with Google'}: ${g.email}`, { email: g.email, fresh }, uid);
   A.setSession(res, uid, true);
   return to('/?google=connected');
 }
