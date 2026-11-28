@@ -171,7 +171,7 @@ async function startPull(src, s, windowDays, cap) {
   const doneAt = old?.status === 'done' && old.done_at ? +new Date(old.done_at) : 0, from = old?.covered_from ? +new Date(old.covered_from) : Infinity;
   // The last pull was capped lower than now asked (and hit its cap)? Then it does not cover this search.
   const oldCap = old ? pullN(old.cap) : 0, n = pullN(cap);
-  const capOk = !old || oldCap >= n || (old.items != null && old.items < oldCap);
+  const capOk = !old || ((oldCap >= n || (old.items != null && old.items < oldCap)) && old.items !== 0);
   if (doneAt && capOk && now - doneAt < FRESH_H * 3600e3 && from <= want + 3600e3) return { key, started: false, status: 'done' };
   // Covered before? Then only the gap since the last pull.
   const gapDays = doneAt && capOk && from <= want ? (now - doneAt) / 86400e3 + 0.05 : windowDays;
@@ -331,9 +331,12 @@ async function embed(texts, type) {
     ok = r.ok;
   } finally { O.count('voyage', '', ok, Date.now() - t0); }
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) { O.log('error', 'voyage', `Embedding failed: ${d.detail || r.status}`); throw err(502, 'Vector search failed.'); }
+  if (!r.ok) { embedFailAt = Date.now(); O.log('error', 'voyage', `Embedding failed (${r.status}): ${clip(d.detail || d.error || '', 300)}`); throw err(502, 'Vector search failed.'); }
   return d.data.sort((a, b) => a.index - b.index).map(x => x.embedding);
 }
+// When Voyage fails (e.g. its rate limit), search keeps working by title words and tries vectors again a minute later.
+let embedFailAt = 0;
+const embedOk = () => Date.now() - embedFailAt > 60e3;
 const vtxt = v => '[' + v.map(x => +x.toFixed(6)).join(',') + ']';
 
 // Reads and embeds jobs that are not done yet. A few at a time, so each request stays short.
@@ -350,7 +353,7 @@ async function enrich(limit = 40) {
         [r.id, f ? JSON.stringify({ must: f.must.slice(0, 10), advantages: f.advantages.slice(0, 10), summary: f.summary, city: f.city }) : JSON.stringify({}), f?.min_years ?? null]);
     }
   }
-  if (!vec || !has('VOYAGE_API_KEY')) return rows.length;
+  if (!vec || !has('VOYAGE_API_KEY') || !embedOk()) return rows.length;
   const { rows: todo } = await q(`select id, title, co, facts from listings where enriched_at is not null and not embedded order by id desc limit 60`);
   if (!todo.length) return rows.length;
   // Each job is cut into parts, each with its own vector: the job itself, its must-haves, its advantages.
@@ -361,7 +364,7 @@ async function enrich(limit = 40) {
     if (f.must?.length) chunks.push({ id: l.id, kind: 'must', text: `${l.title}. Requirements: ${f.must.join('; ')}` });
     if (f.advantages?.length) chunks.push({ id: l.id, kind: 'advantages', text: `${l.title}. Advantages: ${f.advantages.join('; ')}` });
   }
-  const vs = await embed(chunks.map(c => c.text), 'document');
+  let vs; try { vs = await embed(chunks.map(c => c.text), 'document'); } catch { return rows.length; }
   for (let i = 0; i < chunks.length; i++) {
     const c = chunks[i];
     if (c.kind === 'job') await q(`update listings set emb=$2::vector where id=$1`, [c.id, vtxt(vs[i])]);
@@ -426,8 +429,8 @@ async function candidates(p, words, windowDays) {
   where.push(`(l.posted is null or l.posted >= current_date - ${add(Math.max(1, Math.ceil(days)))}::int)`);
   const titles = (p.title_words.length ? p.title_words : [p.linkedin_keywords]).map(t => t.toLowerCase().trim()).filter(Boolean);
   const titleHit = `(${titles.map(t => `l.title ilike ${add('%' + t + '%')}`).join(' or ') || 'false'})`;
-  if (vec && has('VOYAGE_API_KEY')) {
-    const [qv] = await embed([[words, p.meaning].filter(Boolean).join('. ')], 'query');
+  const qv = vec && has('VOYAGE_API_KEY') && embedOk() ? (await embed([[words, p.meaning].filter(Boolean).join('. ')], 'query').catch(() => [null]))[0] : null;
+  if (qv) {
     const qa = add(vtxt(qv));
     // HNSW finds the nearest parts fast; a matching title gets a small boost.
     const sql = `with near as (
@@ -454,4 +457,4 @@ async function check(uid, words, rows, cap) {
   return out.picks.filter(p => ids.has(p.id)).slice(0, max);
 }
 
-module.exports = { init, startPulls, checkPull, stopPull, enrich, plan, candidates, check, SITES, SITE_KEYS, WINDOWS, RESULTS, CAPS, has, isVec: () => vec };
+module.exports = { embedOk, init, startPulls, checkPull, stopPull, enrich, plan, candidates, check, SITES, SITE_KEYS, WINDOWS, RESULTS, CAPS, has, isVec: () => vec };

@@ -94,8 +94,9 @@ module.exports = A.handle(async (req, res) => {
     // Results show as soon as one site is in: read and embed its new jobs (a part per request), then rank again.
     let left = 0;
     if (finished) {
-      await S.enrich(40);
-      if (hasKey()) left = (await q(`select count(*)::int n from listings where enriched_at is null or (not embedded and $1)`, [S.isVec() && S.has('VOYAGE_API_KEY')])).rows[0].n;
+      // A failing AI or vector service must not hide the jobs: log it and show them by title.
+      await S.enrich(40).catch(e => O.log('error', 'search', `Reading new jobs failed: ${e.message}`));
+      if (hasKey()) left = (await q(`select count(*)::int n from listings where enriched_at is null or (not embedded and $1)`, [S.isVec() && S.has('VOYAGE_API_KEY') && S.embedOk()])).rows[0].n;
     }
     let picks = s.results;
     if (finished > (s.ranked_n || 0) && !left) {
