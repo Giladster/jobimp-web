@@ -22,10 +22,9 @@ const SOURCES = [
   { key: 'calendar_push', name: 'Calendar push', what: 'Google pings the app when an event changes', status: 'live', incoming: true },
   { key: 'claude', name: 'Claude API (Anthropic)', what: 'All 3 AI parts: Agent chat, email reader, steps builder', status: 'live' },
   { key: 'db', name: 'Database (Neon Postgres)', what: 'Users, jobs, logs', status: 'live' },
-  { key: 'apify', name: 'LinkedIn via Apify', what: 'LinkedIn public job pages (no user login). Runs only when a user searches', status: 'live' },
+  { key: 'apify', name: 'Job sites via Apify', what: 'LinkedIn, Drushim, AllJobs public job pages (no user login). Runs only when a user searches. Health per site: Job search page', status: 'live' },
   { key: 'voyage', name: 'Voyage AI (embeddings)', what: 'Turns jobs and searches into vectors for the meaning search', status: 'live' },
   { key: 'greenhouse', name: 'Greenhouse / Lever / Ashby / Comeet', what: 'Company career pages (free job APIs)', status: 'planned' },
-  { key: 'drushim', name: 'Drushim / AllJobs', what: 'Israeli job sites', status: 'planned' },
 ];
 
 const qi = s => '"' + String(s).replace(/"/g, '""') + '"';
@@ -272,8 +271,11 @@ const OPS = {
     const { rows } = await q(`select s.id, s.at, s.words, s.filters, s.pulled, s.status, s.n, s.ms, s.rank_ms, u.google_email as email, u.name,
         (select string_agg(l.title || ' · ' || l.co, ' | ' order by x.ord) from jsonb_array_elements(coalesce(s.results, '[]')) with ordinality x(e, ord) join listings l on l.id = (x.e->>'id')::bigint where x.ord <= 3) top
       from searches s left join users u on u.id = s.user_id order by s.id desc limit $1`, [limit]);
-    const { rows: runs } = await q(`select key, words, location, status, items, cost_usd, started_at, done_at, error from search_runs order by started_at desc limit 30`);
-    return { ready: true, n, rows, runs };
+    const { rows: runs } = await q(`select key, source, actor, words, location, status, items, cost_usd, window_days, started_at, done_at, error from search_runs order by started_at desc limit 40`);
+    const hasH = (await q(`select to_regclass('public.source_health') is not null as ok`)).rows[0].ok;
+    const health = hasH ? (await q(`select * from source_health order by source, actor`)).rows : [];
+    const { rows: bySite } = await q(`select src, count(*) n, max(first_seen) last from listings group by src`);
+    return { ready: true, n, rows, runs, health, bySite };
   },
 
   /* ---------- Gmail & Calendar ---------- */

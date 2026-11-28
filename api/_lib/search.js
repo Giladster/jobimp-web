@@ -1,21 +1,80 @@
 // Job search: LinkedIn jobs from Apify (only when a user searches, never on a timer), saved in our database,
 // read once by AI (years, must-haves, advantages), turned into vectors (Voyage AI, pgvector + HNSW),
 // then ranked by meaning and checked one by one by the search agent.
-// Needs APIFY_TOKEN (LinkedIn), VOYAGE_API_KEY (vectors, optional: without it we match by words), ANTHROPIC_API_KEY.
+// Sources: LinkedIn, Drushim, AllJobs (Apify scrapers, main + backup each).
+// Needs APIFY_TOKEN, VOYAGE_API_KEY (vectors, optional: without it we match by words), ANTHROPIC_API_KEY.
 const { z } = require('zod');
 const { q, err } = require('./db');
 const O = require('./obs');
 
-const ACTOR = process.env.APIFY_ACTOR || 'curious_coder~linkedin-jobs-scraper';
 const APIFY = 'https://api.apify.com/v2';
 const DIM = 1024;                       // voyage-3.5-lite vector size
 const FRESH_H = 24;                     // a search pulled less than 24h ago is not pulled again
 const PULL_MAX = 100;                   // jobs per Apify run
 const RUN_MAX_USD = 0.5;                // hard spend cap per Apify run
 const RESULTS = 50;                     // results per search
+const WINDOWS = { day: 1, week: 7, month: 30 };
 const clip = (s, n) => { s = s == null ? '' : String(s); return s.length > n ? s.slice(0, n) + '…' : s; };
 const has = k => !!String(process.env[k] || '').trim();
 const tok = k => String(process.env[k] || '').trim(); // env.js removes invisible characters
+const day = v => { const s = String(v || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null; };
+const link = v => { const s = String(v || '').trim(); return /^https?:\/\/\S+$/i.test(s) ? s.slice(0, 1000) : null; };
+const strip = h => String(h || '').replace(/<br\s*\/?>|<\/p>|<\/li>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/[ \t]+/g, ' ').trim();
+const first = (...v) => v.find(x => x != null && String(x).trim() !== '');
+
+/* ---------- job sites. Each has a main scraper and a backup (Apify actors). After 2 failures in a day the backup is used. ---------- */
+// Every scraper returns its own field names; map() turns one item into our job row.
+const SITES = {
+  linkedin: {
+    name: 'LinkedIn',
+    actors: [
+      { id: 'curious_coder~linkedin-jobs-scraper',
+        input: (s, w) => ({ keywords: s.en, location: s.city ? `${s.city}, Israel` : 'Israel', datePosted: w <= 1 ? 'past24Hours' : w <= 7 ? 'pastWeek' : 'pastMonth', scrapeCompany: true, limitPerSource: PULL_MAX }) },
+      { id: 'valig~linkedin-jobs-scraper',
+        input: (s, w) => ({ title: s.en, location: s.city ? `${s.city}, Israel` : 'Israel', datePosted: w <= 1 ? 'r86400' : w <= 7 ? 'r604800' : 'r2592000', limit: PULL_MAX }) },
+    ],
+    map: x => {
+      const li = link(first(x.link, x.url, x.jobUrl)), apply = link(first(x.applyUrl, x.applyLink));
+      return { ext: first(x.id, x.jobId, String(li || '').match(/(\d{8,})/)?.[1]), title: first(x.title, x.jobTitle), co: first(x.companyName, x.company),
+        loc: first(x.location), posted: day(first(x.postedAt, x.postedDate, x.publishedAt)), url: li, apply: apply && apply !== li && !/linkedin\.com/i.test(apply) ? apply : null,
+        site: link(first(x.companyWebsite)), logo: link(first(x.companyLogo, x.companyLogoUrl)), li: link(x.companyLinkedinUrl), seniority: x.seniorityLevel, emp: x.employmentType,
+        remote: x.workRemoteAllowed == null ? (/remote/i.test(JSON.stringify(x.workplaceTypes || '')) || null) : !!x.workRemoteAllowed,
+        applicants: x.applicantsCount, descr: first(x.descriptionText, strip(x.descriptionHtml), x.description), years: null };
+    },
+  },
+  drushim: {
+    name: 'Drushim',
+    actors: [
+      { id: 'memo23~drushim-scraper',
+        input: (s, w) => ({ query: [s.he, s.en].filter(Boolean), fromDate: new Date(Date.now() - w * 86400e3).toISOString(), includeExtendedMatches: false, maxItems: PULL_MAX }) },
+      { id: 'unfenced-group~drushim-scraper',
+        input: (s, w) => ({ searchTerms: [s.he, s.en].filter(Boolean), daysOld: Math.ceil(w), maxResults: PULL_MAX }) },
+    ],
+    map: x => ({ ext: first(x.jobId, x.jobHash, x.id), title: first(x.title, x.fullTitle), co: first(x.companyName, x.company, x.isConfidential ? 'Confidential' : null),
+      loc: first(x.addresses?.[0]?.cityEnglish, x.addresses?.[0]?.city, x.primaryCityEn, x.primaryCity, x.cities?.[0]?.cityEn, Array.isArray(x.regions) ? x.regions[0] : x.region),
+      posted: day(first(x.postedDate, x.firstPublishedDate, x.datePosted, x.bumpedDate)), url: link(x.url),
+      apply: link(first(x.applyExternalUrl, x.isExternalApply ? x.applyUrl : null)), site: link(x.companyUrl), logo: link(first(x.companyLogoUrl, x.companyLogo)),
+      remote: x.isRemote == null ? null : !!x.isRemote, emp: first(x.scope, x.employmentType),
+      descr: [first(x.descriptionText, x.description, strip(x.descriptionHtml)), first(x.requirementsText, x.requirements, strip(x.requirementsHtml))].filter(Boolean).join('\n\nRequirements:\n'),
+      years: null }),
+  },
+  alljobs: {
+    name: 'AllJobs',
+    actors: [
+      { id: 'memo23~alljobs-scraper',
+        input: (s, w) => ({ searchTerms: [s.he, s.en].filter(Boolean), postedWithinDays: Math.max(1, Math.ceil(w)), maxItems: PULL_MAX }) },
+      { id: 'unfenced-group~alljobs-co-il-scraper',
+        input: (s, w) => ({ searchQuery: s.he || s.en, daysOld: Math.max(1, Math.ceil(w)), maxResults: PULL_MAX }) },
+    ],
+    map: x => ({ ext: first(x.jobId, x.id), title: x.title, co: first(x.company, x.companyName),
+      loc: first(x.locality, x.location, Array.isArray(x.locations) ? x.locations[0] : null, x.region),
+      posted: day(first(x.datePosted, x.postedDate)) || (Number.isFinite(+x.ageDays) && x.ageDays !== '' ? new Date(Date.now() - x.ageDays * 86400e3).toISOString().slice(0, 10) : null),
+      url: link(x.url), apply: null, site: null, logo: null, remote: /remote|מהבית/i.test(String(first(x.workplaceType, '')) + JSON.stringify(x.jobTypesEn || x.jobTypes || '')) || null,
+      emp: first(x.employmentType, x.jobType), descr: [x.description, x.requirements].filter(Boolean).join('\n\nRequirements:\n'),
+      years: Number.isFinite(+x.experienceMinYears) && x.experienceMinYears !== null && x.experienceMinYears !== '' ? +x.experienceMinYears : null }),
+  },
+};
+const SITE_KEYS = Object.keys(SITES);
 
 /* ---------- tables (kept apart from the main schema, so a vector problem can never break the rest of the app) ---------- */
 let ready = null, vec = false;
@@ -31,11 +90,20 @@ create index if not exists listings_posted on listings (country, posted desc);
 create table if not exists search_runs (
   key text primary key, words text, location text, run_id text, dataset_id text, status text not null,
   started_at timestamptz not null default now(), done_at timestamptz, items int, cost_usd numeric, error text);
+alter table search_runs add column if not exists source text not null default 'linkedin';
+alter table search_runs add column if not exists actor text;
+alter table search_runs add column if not exists covered_from timestamptz;
+alter table search_runs add column if not exists window_days numeric;
 create table if not exists searches (
   id bigserial primary key, at timestamptz not null default now(), user_id text, words text not null, filters jsonb,
   run_key text, pulled boolean not null default false, status text not null default 'done', results jsonb, n int, ms int, rank_ms int, error text);
+alter table searches add column if not exists run_keys text[];
+alter table searches add column if not exists window_days int;
 create index if not exists searches_at on searches (at desc);
 create index if not exists searches_user on searches (user_id, id desc);
+create table if not exists source_health (
+  source text not null, actor text not null, ok_at timestamptz, fail_at timestamptz, fails int not null default 0, last_error text,
+  runs int not null default 0, jobs int not null default 0, primary key (source, actor));
 create table if not exists listing_actions (
   user_id text not null, listing_id bigint not null, kind text not null, at timestamptz not null default now(),
   primary key (user_id, listing_id, kind));
@@ -57,9 +125,9 @@ async function init() {
   await ready;
 }
 
-/* ---------- Apify (LinkedIn public job pages, no user login) ---------- */
+/* ---------- Apify (public job pages, no user login) ---------- */
 async function apify(path, opt = {}) {
-  if (!has('APIFY_TOKEN')) throw err(503, 'LinkedIn search is not set up yet (APIFY_TOKEN).');
+  if (!has('APIFY_TOKEN')) throw err(503, 'Job sites are not set up yet (APIFY_TOKEN).');
   const t0 = Date.now();
   let r, ok = false;
   try {
@@ -67,26 +135,52 @@ async function apify(path, opt = {}) {
     ok = r.ok;
   } finally { O.count('apify', '', ok, Date.now() - t0); }
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) { const m = d?.error?.message || `Apify error ${r.status}`; O.log('error', 'apify', m, { path: path.split('?')[0], status: r.status }); throw err(502, 'LinkedIn search failed: ' + m); }
+  if (!r.ok) throw err(502, d?.error?.message || `Apify error ${r.status}`);
   return d;
 }
-const runKey = (words, location) => `linkedin|${String(words).toLowerCase().replace(/\s+/g, ' ').trim()}|${String(location).toLowerCase().trim()}`;
+const runKey = (src, words, city) => `${src}|${String(words).toLowerCase().replace(/\s+/g, ' ').trim()}|${String(city || 'israel').toLowerCase().trim()}`;
 
-// Starts a pull unless the same search was pulled (or is being pulled) in the last 24 hours.
-async function startPull(words, location) {
-  const key = runKey(words, location);
+// Main scraper, unless it failed 2+ times in the last day; then the backup.
+async function pickActor(src) {
+  const list = SITES[src].actors;
+  const { rows } = await q(`select actor, fails, fail_at, ok_at from source_health where source=$1`, [src]);
+  const bad = a => { const h = rows.find(r => r.actor === a.id); return h && h.fails >= 2 && Date.now() - new Date(h.fail_at) < 86400e3; };
+  return list.find(a => !bad(a)) || list[0];
+}
+async function health(src, actor, ok, error, jobs) {
+  await q(`insert into source_health (source, actor, ok_at, fail_at, fails, last_error, runs, jobs) values ($1,$2,${ok ? 'now()' : 'null'},${ok ? 'null' : 'now()'},${ok ? 0 : 1},$3,1,$4)
+    on conflict (source, actor) do update set runs = source_health.runs + 1, jobs = source_health.jobs + $4,
+      ${ok ? `ok_at = now(), fails = 0` : `fail_at = now(), fails = source_health.fails + 1, last_error = $3`}`, [src, actor, ok ? null : clip(error, 500), jobs || 0]).catch(() => {});
+}
+
+// Starts a pull for one site. Asks only for what is missing:
+// nothing if the same search covered this window in the last 24 hours, else only the days since the last pull (or the whole window).
+async function startPull(src, s, windowDays) {
+  const site = SITES[src], key = runKey(src, s.en || s.he, s.city), now = Date.now(), want = now - windowDays * 86400e3;
   const { rows: [old] } = await q(`select * from search_runs where key=$1`, [key]);
-  if (old && ((old.status === 'running') && Date.now() - new Date(old.started_at) < 10 * 60e3 || (old.status === 'done' && Date.now() - new Date(old.done_at) < FRESH_H * 3600e3)))
-    return { key, started: false, status: old.status };
-  // Old jobs stay saved. Ask only for jobs posted since the last pull (LinkedIn has fixed windows: day, week, month).
-  const since = old?.done_at && old.status === 'done' ? Date.now() - new Date(old.done_at) : Infinity;
-  const datePosted = since < 6.5 * 86400e3 ? 'pastWeek' : 'pastMonth';
-  const input = { keywords: words, location, datePosted, scrapeCompany: true, limitPerSource: PULL_MAX };
-  const d = await apify(`/acts/${ACTOR}/runs?maxItems=${PULL_MAX}&maxTotalChargeUsd=${RUN_MAX_USD}`, { method: 'POST', body: JSON.stringify(input) });
-  await q(`insert into search_runs (key, words, location, run_id, dataset_id, status, started_at, done_at, items, cost_usd, error) values ($1,$2,$3,$4,$5,'running',now(),null,null,null,null)
-    on conflict (key) do update set run_id=$4, dataset_id=$5, status='running', started_at=now(), done_at=null, items=null, error=null`, [key, words, location, d.data.id, d.data.defaultDatasetId]);
-  O.log('info', 'apify', `LinkedIn pull started: "${words}" in ${location} (${datePosted})`, { run: d.data.id });
+  if (old && (old.status === 'running' || old.status === 'saving') && now - new Date(old.started_at) < 10 * 60e3) return { key, started: false, status: 'running' };
+  const doneAt = old?.status === 'done' && old.done_at ? +new Date(old.done_at) : 0, from = old?.covered_from ? +new Date(old.covered_from) : Infinity;
+  if (doneAt && now - doneAt < FRESH_H * 3600e3 && from <= want + 3600e3) return { key, started: false, status: 'done' };
+  // Covered before? Then only the gap since the last pull.
+  const gapDays = doneAt && from <= want ? (now - doneAt) / 86400e3 + 0.05 : windowDays;
+  const pullDays = Math.min(windowDays, gapDays);
+  const actor = await pickActor(src);
+  let d;
+  try { d = await apify(`/acts/${actor.id}/runs?maxItems=${PULL_MAX}&maxTotalChargeUsd=${RUN_MAX_USD}`, { method: 'POST', body: JSON.stringify(actor.input(s, pullDays)) }); }
+  catch (e) { await health(src, actor.id, false, e.message); O.log('error', 'apify', `${site.name} pull could not start (${actor.id}): ${e.message}`); throw e; }
+  const coveredFrom = doneAt && from <= want ? from : now - pullDays * 86400e3;
+  await q(`insert into search_runs (key, source, actor, words, location, run_id, dataset_id, status, started_at, done_at, items, cost_usd, error, covered_from, window_days)
+      values ($1,$2,$3,$4,$5,$6,$7,'running',now(),null,null,null,null,to_timestamp($8 / 1000.0),$9)
+    on conflict (key) do update set actor=$3, run_id=$6, dataset_id=$7, status='running', started_at=now(), done_at=null, items=null, cost_usd=null, error=null, covered_from=to_timestamp($8 / 1000.0), window_days=$9`,
+    [key, src, actor.id, s.en || s.he, s.city || 'Israel', d.data.id, d.data.defaultDatasetId, coveredFrom, +pullDays.toFixed(2)]);
+  O.log('info', 'apify', `${site.name} pull started: "${s.en}${s.he ? ' / ' + s.he : ''}" ${s.city || 'Israel'}, last ${pullDays.toFixed(1)} days (${actor.id})`, { run: d.data.id });
   return { key, started: true, status: 'running' };
+}
+
+// Starts all sites (one failing site does not stop the others).
+async function startPulls(s, windowDays, only) {
+  const out = await Promise.all(SITE_KEYS.filter(k => !only || only.includes(k)).map(src => startPull(src, s, windowDays).catch(e => ({ key: null, src, error: e.message }))));
+  return out;
 }
 
 // Checks a running pull. When it is done, saves its jobs. Safe to call many times.
@@ -94,12 +188,18 @@ async function checkPull(key) {
   const { rows: [r] } = await q(`select * from search_runs where key=$1`, [key]);
   if (!r) return { status: 'none' };
   if (r.status !== 'running') return { status: r.status, items: r.items };
+  const site = SITES[r.source] || SITES.linkedin;
   const d = (await apify(`/actor-runs/${r.run_id}`)).data;
   const cost = d.usageTotalUsd ?? null;
-  if (['READY', 'RUNNING'].includes(d.status)) return { status: 'running', since: r.started_at };
+  if (['READY', 'RUNNING'].includes(d.status)) {
+    if (Date.now() - new Date(r.started_at) < 9 * 60e3) return { status: 'running', since: r.started_at };
+    await apify(`/actor-runs/${r.run_id}/abort`, { method: 'POST' }).catch(() => {});
+  }
   if (d.status !== 'SUCCEEDED') {
-    await q(`update search_runs set status='failed', done_at=now(), cost_usd=$2, error=$3 where key=$1`, [key, cost, d.status]);
-    O.log('error', 'apify', `LinkedIn pull ${d.status}: "${r.words}"`, { run: r.run_id });
+    const why = ['READY', 'RUNNING'].includes(d.status) ? 'took too long' : d.status;
+    await q(`update search_runs set status='failed', done_at=now(), cost_usd=$2, error=$3 where key=$1`, [key, cost, why]);
+    await health(r.source, r.actor, false, why);
+    O.log('error', 'apify', `${site.name} pull failed (${why}): "${r.words}" (${r.actor})`, { run: r.run_id });
     return { status: 'failed' };
   }
   // Only one request saves the jobs.
@@ -107,30 +207,30 @@ async function checkPull(key) {
   if (!rowCount) return { status: 'saving' };
   try {
     const items = await apify(`/datasets/${r.dataset_id}/items?clean=true&format=json&limit=${PULL_MAX * 2}`);
-    const n = await saveListings(Array.isArray(items) ? items : []);
+    const list = Array.isArray(items) ? items : [];
+    const n = await saveListings(r.source, list);
     await q(`update search_runs set status='done', done_at=now(), items=$2, cost_usd=$3 where key=$1`, [key, n, cost]);
-    O.log('info', 'apify', `LinkedIn pull done: "${r.words}", ${n} jobs, $${cost ?? '?'}`, { run: r.run_id });
+    // Items came back but none could be read: the scraper's output changed. Count it as a failure so the backup takes over.
+    if (list.length && !n) await health(r.source, r.actor, false, `Got ${list.length} items but could not read any (fields changed?)`);
+    else await health(r.source, r.actor, true, null, n);
+    O.log('info', 'apify', `${site.name} pull done: "${r.words}", ${n} jobs, $${cost ?? '?'}`, { run: r.run_id });
     return { status: 'done', items: n };
   } catch (e) { await q(`update search_runs set status='running' where key=$1`, [key]); throw e; }
 }
 
-const day = v => { const s = String(v || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null; };
-const link = v => { const s = String(v || '').trim(); return /^https?:\/\/\S+$/i.test(s) ? s.slice(0, 1000) : null; };
-async function saveListings(items) {
+async function saveListings(src, items) {
+  const site = SITES[src] || SITES.linkedin;
   let n = 0;
-  for (const x of items) {
-    const ext = String(x.id || x.jobId || '').trim() || String(x.link || '').match(/(\d{8,})/)?.[1];
-    const title = clip(x.title, 200).trim(), co = clip(x.companyName, 120).trim();
+  for (const raw of items) {
+    let x; try { x = site.map(raw || {}); } catch { continue; }
+    const ext = clip(x.ext, 200).trim(), title = clip(x.title, 200).trim(), co = clip(x.co, 120).trim();
     if (!ext || !title || !co) continue;
-    const apply = link(x.applyUrl), li = link(x.link);
-    await q(`insert into listings (src, ext_id, title, co, loc, posted, url, apply_url, co_site, co_logo, co_li, seniority, emp_type, remote, applicants, descr)
-      values ('linkedin',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-      on conflict (src, ext_id) do update set last_seen=now(), closed=false, applicants=excluded.applicants,
+    await q(`insert into listings (src, ext_id, title, co, loc, posted, url, apply_url, co_site, co_logo, co_li, seniority, emp_type, remote, applicants, descr, min_years)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+      on conflict (src, ext_id) do update set last_seen=now(), closed=false, applicants=excluded.applicants, posted=coalesce(listings.posted, excluded.posted),
         apply_url=coalesce(excluded.apply_url, listings.apply_url), co_site=coalesce(excluded.co_site, listings.co_site)`,
-      [ext, title, co, clip(x.location, 160), day(x.postedAt), li, apply && apply !== li && !/linkedin\.com/i.test(apply) ? apply : null,
-        link(x.companyWebsite), link(x.companyLogo), link(x.companyLinkedinUrl), clip(x.seniorityLevel, 60) || null, clip(x.employmentType, 60) || null,
-        x.workRemoteAllowed == null ? (/remote/i.test(JSON.stringify(x.workplaceTypes || '')) || null) : !!x.workRemoteAllowed,
-        clip(x.applicantsCount, 40) || null, clip(x.descriptionText || String(x.descriptionHtml || '').replace(/<[^>]+>/g, ' '), 12000)]);
+      [src, ext, title, co, clip(x.loc, 160) || null, x.posted || null, x.url, x.apply || null, x.site || null, x.logo || null, x.li || null,
+        clip(x.seniority, 60) || null, clip(x.emp, 60) || null, x.remote ?? null, clip(x.applicants, 40) || null, clip(x.descr, 12000), x.years ?? null]);
     n++;
   }
   return n;
@@ -199,7 +299,7 @@ async function enrich(limit = 40) {
     const by = new Map(out.map(f => [f.id, f]));
     for (const r of rows) {
       const f = by.get(+r.id);
-      await q(`update listings set facts=$2, min_years=$3, enriched_at=now() where id=$1`,
+      await q(`update listings set facts=$2, min_years=coalesce($3, min_years), enriched_at=now() where id=$1`,
         [r.id, f ? JSON.stringify({ must: f.must.slice(0, 10), advantages: f.advantages.slice(0, 10), summary: f.summary, city: f.city }) : JSON.stringify({}), f?.min_years ?? null]);
     }
   }
@@ -227,6 +327,7 @@ async function enrich(limit = 40) {
 /* ---------- the search agent ---------- */
 const Plan = z.object({
   linkedin_keywords: z.string(),
+  hebrew_keywords: z.string(),
   title_words: z.array(z.string()),
   city: z.string(),
   max_years: z.number().int().nullable(),
@@ -238,8 +339,9 @@ const Pick = z.object({ picks: z.array(z.object({ id: z.number().int(), why: z.s
 const SEARCH_PROMPT = `You are the search agent inside JobImp, a job search app for Israel. You do two jobs.
 
 Job 1 (when given <user_search>): turn the user's words (English or Hebrew) into a search plan.
-- linkedin_keywords: the job title to type into LinkedIn search, in English, short (e.g. "Product Manager"). Never add years or skills here.
-- title_words: 2 to 6 English title words or variants that a matching job title would contain (e.g. ["product manager", "product owner", "pm"]).
+- linkedin_keywords: the job title to type into a job site search, in English, short (e.g. "Product Manager"). Never add years or skills here.
+- hebrew_keywords: the same job title the way Israeli job sites (Drushim, AllJobs) write it in Hebrew, short (e.g. "מנהל מוצר"). "" if there is no common Hebrew title.
+- title_words: 2 to 8 title words or variants that a matching job title would contain, English and Hebrew (e.g. ["product manager", "product owner", "מנהל מוצר", "מנהלת מוצר"]).
 - city: an Israeli city if the user named one (English, e.g. "Tel Aviv"), else "".
 - max_years: if the user can only offer a number of years (e.g. "up to 2 years", "junior", "entry level" = 1, "no experience" = 0), that number; else null.
 - remote_only: true only if the user asked for remote.
@@ -267,13 +369,14 @@ async function agentCall(uid, label, content, schema, meta) {
 const plan = (uid, words) => agentCall(uid, words, `<user_search>${clip(words, 500)}</user_search>\nDo job 1.`, Plan, { step: 'plan' });
 
 // Filters (hard facts) + meaning (vectors, HNSW) -> up to 120 candidates.
-async function candidates(p, words) {
+async function candidates(p, words, windowDays) {
   const where = [`not l.closed`, `l.country = 'IL'`], args = [];
   const add = v => { args.push(v); return '$' + args.length; };
   if (p.max_years != null) where.push(`(l.min_years is null or l.min_years <= ${add(p.max_years)})`);
   if (p.city) where.push(`(l.loc ilike ${add('%' + p.city + '%')} or l.facts->>'city' ilike ${add('%' + p.city + '%')})`);
   if (p.remote_only) where.push(`l.remote is true`);
-  where.push(`(l.posted is null or l.posted >= current_date - ${add(Math.min(60, Math.max(1, p.posted_days || 45)))}::int)`);
+  const days = Math.min(windowDays || 30, p.posted_days || 999);
+  where.push(`(l.posted is null or l.posted >= current_date - ${add(Math.max(1, Math.ceil(days)))}::int)`);
   const titles = (p.title_words.length ? p.title_words : [p.linkedin_keywords]).map(t => t.toLowerCase().trim()).filter(Boolean);
   const titleHit = `(${titles.map(t => `l.title ilike ${add('%' + t + '%')}`).join(' or ') || 'false'})`;
   if (vec && has('VOYAGE_API_KEY')) {
@@ -303,4 +406,4 @@ async function check(uid, words, rows) {
   return out.picks.filter(p => ids.has(p.id)).slice(0, RESULTS);
 }
 
-module.exports = { init, startPull, checkPull, enrich, plan, candidates, check, runKey, ACTOR, RESULTS, has, isVec: () => vec };
+module.exports = { init, startPulls, checkPull, enrich, plan, candidates, check, SITES, SITE_KEYS, WINDOWS, RESULTS, has, isVec: () => vec };

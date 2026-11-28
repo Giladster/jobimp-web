@@ -312,7 +312,7 @@ const VIEWS = {
   /* ---------- Job search ---------- */
   async search(m) {
     const d = await api('searches', { limit: 60 });
-    const intro = 'Each search: the user\'s words, the filters the search agent chose, and the top results. LinkedIn is asked (through Apify) only when nobody pulled the same search in the last 24 hours.';
+    const intro = 'Each search: the user\'s words, the filters the search agent chose, and the top results. Job sites (LinkedIn, Drushim, AllJobs) are asked through Apify only when a user searches, and only for the days not saved yet.';
     if (!d.ready) { m.innerHTML = head('Job search', intro) + '<div class="card empty">No searches yet. The tables are made on the first search.</div>'; return; }
     const n = d.n;
     const f = x => { x = x || {}; return [x.linkedin_keywords, x.city || 'Israel', x.max_years != null ? `≤ ${x.max_years} yrs` : '', x.remote_only ? 'remote' : '', x.posted_days ? `${x.posted_days}d` : '']
@@ -323,8 +323,16 @@ const VIEWS = {
       <h2>Searches</h2>
       ${table(['When', 'User', 'Words', 'Agent\'s filters', 'LinkedIn', 'Results', 'Time', 'Top results'], d.rows.map(r => [dt(r.at), esc(r.email || r.name || ''), `<b>${esc(r.words)}</b>`, f(r.filters),
         r.pulled ? pill(r.status === 'pulling' ? 'pulling' : 'pulled', r.status === 'pulling' ? 'warn' : 'good') : '<span class="faint">saved jobs</span>', num(r.n), ms(r.ms), `<span class="dim">${esc(r.top || '')}</span>`]), 'No searches yet.')}
-      <h2>LinkedIn pulls (Apify)</h2>
-      ${table(['Started', 'Search', 'Where', 'Status', 'Jobs', 'Cost', 'Took'], d.runs.map(r => [dt(r.started_at), esc(r.words), esc(r.location), pill(r.status, r.status === 'done' ? 'good' : r.status === 'failed' ? 'bad' : 'warn') + (r.error ? ` <span class="faint">${esc(r.error)}</span>` : ''),
+      <h2>Job sites health</h2>
+      <p class="faint">Each site has a main scraper and a backup. After 2 failures in a day, the backup is used by itself.</p>
+      ${table(['Site', 'Scraper', 'Health', 'Last OK', 'Last error', 'Runs', 'Jobs saved'], [['linkedin', 'LinkedIn', ['curious_coder~linkedin-jobs-scraper', 'valig~linkedin-jobs-scraper']], ['drushim', 'Drushim', ['memo23~drushim-scraper', 'unfenced-group~drushim-scraper']], ['alljobs', 'AllJobs', ['memo23~alljobs-scraper', 'unfenced-group~alljobs-co-il-scraper']]].flatMap(([k, name, actors]) => actors.map((a, i) => {
+        const h = d.health.find(x => x.source === k && x.actor === a) || {}, bad = h.fails >= 2 && Date.now() - new Date(h.fail_at) < 864e5, warn = h.fails > 0;
+        return [i ? '' : `<b>${name}</b> <span class="faint">${num(d.bySite.find(x => x.src === k)?.n)} jobs</span>`, `<span class="mono">${esc(a)}</span> ${i ? '<span class="faint">backup</span>' : '<span class="faint">main</span>'}`,
+          !h.runs && !h.fail_at ? '<span class="faint">not used yet</span>' : bad ? pill('down', 'bad') : warn ? pill(`${h.fails} fail`, 'warn') : pill('OK', 'good'),
+          ago(h.ok_at), h.last_error ? `<span class="dim">${esc(h.last_error)}</span> <span class="faint">${ago(h.fail_at)}</span>` : '–', num(h.runs), num(h.jobs)];
+      })))}
+      <h2>Pulls (Apify)</h2>
+      ${table(['Started', 'Site', 'Search', 'Window', 'Status', 'Jobs', 'Cost', 'Took'], d.runs.map(r => [dt(r.started_at), esc(r.source || 'linkedin'), esc(r.words), r.window_days != null ? `${(+r.window_days).toFixed(1)}d` : '–', pill(r.status, r.status === 'done' ? 'good' : r.status === 'failed' ? 'bad' : 'warn') + (r.error ? ` <span class="faint">${esc(r.error)}</span>` : ''),
         num(r.items), money(r.cost_usd), r.done_at ? ms(new Date(r.done_at) - new Date(r.started_at)) : '–']), 'No pulls yet.')}`;
   },
 
