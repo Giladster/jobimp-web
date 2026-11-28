@@ -18,7 +18,9 @@ async function connect(req, res) {
   const base = G.baseUrl(req), redirect = base + '/api/google', qy = req.query || {};
 
   if (qy.start) {
-    const state = A.signValue({ u: A.sessionUser(req) || '', n: crypto.randomBytes(8).toString('hex'), t: Date.now() });
+    // next: where to go after sign-in (only our own admin sign-in page).
+    const next = /^\/api\/admin-sso\?back=/.test(String(qy.next || '')) ? String(qy.next) : '';
+    const state = A.signValue({ u: A.sessionUser(req) || '', n: crypto.randomBytes(8).toString('hex'), t: Date.now(), ...(next ? { next } : {}) });
     return to(G.authUrl(redirect, state));
   }
   if (qy.error) return to('/?google=denied');
@@ -56,5 +58,5 @@ async function connect(req, res) {
   await S.startWatches(rows[0], base);
   O.log('info', 'google', `${fresh ? 'Gmail connected' : 'Signed in with Google'}: ${g.email}`, { email: g.email, fresh }, uid);
   A.setSession(res, uid, true);
-  return to('/?google=connected');
+  return to(st.next || '/?google=connected');
 }

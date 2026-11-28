@@ -61,8 +61,10 @@ const chartCard = (title, total, values, labels, fmt) => `<div class="card"><div
 /* ---------- login ---------- */
 function showLogin(msg) {
   app.innerHTML = `<form class="login" id="lf"><h1>JobImp Admin</h1>
-    <input type="password" id="pw" placeholder="Admin password" autocomplete="current-password" autofocus>
-    <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="rem" checked> Stay signed in for 30 days</label>
+    <a class="gbtn" href="/api/login?google=1">Sign in with Google</a>
+    <div class="faint" style="text-align:center;font-size:12px">or your JobImp app password</div>
+    <input type="password" id="pw" placeholder="JobImp password" autocomplete="current-password">
+    <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="rem" checked> Stay signed in</label>
     <button class="primary">Sign in</button><div class="err" id="lerr">${esc(msg || '')}</div></form>`;
   $('#lf').onsubmit = async e => {
     e.preventDefault();
@@ -402,7 +404,7 @@ const VIEWS = {
       ${[...rows, { model: '', input: '', output: '', cache_read: '', cache_write: '' }].map(p => `<tr data-m="${esc(p.model)}"><td><input name="model" value="${esc(p.model)}" ${p.model ? 'readonly' : 'placeholder="claude-…"'} style="width:190px"></td>
         ${['input', 'output', 'cache_read', 'cache_write'].map(k => `<td><input name="${k}" type="number" step="any" min="0" value="${esc(p[k])}" style="width:90px"></td>`).join('')}
         <td class="row"><button data-act="save">${p.model ? 'Save' : 'Add'}</button>${p.model ? '<button data-act="del" class="link">Delete</button>' : ''}</td></tr>`).join('')}</tbody></table></div>
-      <h2>This admin app</h2><div class="card dim">Its own site, same database as the app. Settings live in its Vercel project: ADMIN_PASSWORD, DATABASE_URL, ANTHROPIC_API_KEY (for the prompt test box). Logs kept 30 days, AI calls 90 days.</div>`;
+      <h2>This admin app</h2><div class="card dim">Its own site, same database as the app. Sign in with Google (your JobImp admin account) or the JobImp app password. Settings live in its Vercel project: ADMIN_SSO_SECRET, DATABASE_URL, ANTHROPIC_API_KEY (for the prompt test box). Logs kept 30 days, AI calls 90 days.</div>`;
     $('#rows').onclick = async e => {
       const b = e.target.closest('button[data-act]'); if (!b) return;
       const tr = b.closest('tr'), v = k => tr.querySelector(`[name=${k}]`).value;
@@ -583,6 +585,6 @@ async function openVectors(t) {
 /* ---------- start ---------- */
 (async () => {
   const r = await fetch('/api/login').then(x => x.json()).catch(() => ({}));
-  if (!r.ok) return showLogin(r.ready === false ? 'ADMIN_PASSWORD is not set in Vercel yet.' : '');
+  if (!r.ok) return showLogin(r.ready === false ? 'The admin is not set up in Vercel yet.' : /login=failed/.test(location.search) ? 'Google sign-in did not work. Try again.' : '');
   shell(); route();
 })();

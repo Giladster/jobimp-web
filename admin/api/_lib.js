@@ -9,7 +9,7 @@ require('pg').types.setTypeParser(20, v => +v); // bigint (counts) -> number
 const INV = '[\\s\\u00A0\\u200B-\\u200D\\u2028\\u2029\\u2060\\uFEFF]+';
 const EDGES = new RegExp(`^${INV}|${INV}$`, 'g');
 const clean = s => String(s || '').replace(EDGES, '');
-for (const k of ['DATABASE_URL', 'ANTHROPIC_API_KEY', 'ADMIN_PASSWORD']) if (process.env[k]) process.env[k] = clean(process.env[k]);
+for (const k of ['DATABASE_URL', 'ANTHROPIC_API_KEY', 'ADMIN_SSO_SECRET']) if (process.env[k]) process.env[k] = clean(process.env[k]);
 
 const err = (status, message) => Object.assign(new Error(message), { status });
 
@@ -62,11 +62,28 @@ async function q(text, params) {
   return pool.query(text, params);
 }
 
-/* ---------- admin login: one password (ADMIN_PASSWORD in Vercel), signed cookie ---------- */
+/* ---------- admin login: Google (through the JobImp app) or the JobImp app password; signed cookie ---------- */
 const COOKIE = 'jobimp_admin';
 const sha = s => crypto.createHash('sha256').update(s).digest();
 const same = (a, b) => crypto.timingSafeEqual(sha(String(a)), sha(String(b)));
-function key() { if (!process.env.ADMIN_PASSWORD) throw err(503, 'ADMIN_PASSWORD is not set in this Vercel project yet.'); return sha('jobimp-admin:' + process.env.ADMIN_PASSWORD); }
+// Signing key for the admin cookie. ADMIN_SSO_SECRET is shared with the main app (Google sign-in pass).
+function key() { const s = process.env.ADMIN_SSO_SECRET; if (!s) throw err(503, 'ADMIN_SSO_SECRET is not set in this Vercel project yet.'); return sha('jobimp-admin:' + s); }
+// The pass the main app gives after Google sign-in: "<expires>.<user id>.<signature>", valid 60 seconds.
+function readPass(p) {
+  const s = process.env.ADMIN_SSO_SECRET; if (!s) return null;
+  const parts = String(p || '').split('.'); if (parts.length !== 3) return null;
+  const [exp, uid, sig] = parts;
+  const want = crypto.createHmac('sha256', s).update('admin-sso:' + exp + '.' + uid).digest('base64url');
+  return +exp > Date.now() && same(sig, want) ? uid : null;
+}
+const MAIN = () => (process.env.MAIN_APP_URL || 'https://jobimp.vercel.app').replace(/\/$/, '');
+const SSO = () => (process.env.MAIN_SSO_URL || MAIN()).replace(/\/$/, '');
+// Same password as the JobImp app: ask the app itself if it is right.
+async function checkAppPassword(pw) {
+  const r = await fetch(MAIN() + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }) }).catch(() => null);
+  if (!r) throw err(502, 'Could not reach the JobImp app to check the password.');
+  return r.ok;
+}
 const sign = v => crypto.createHmac('sha256', key()).update(v).digest('base64url');
 
 function readCookie(req) {
@@ -104,4 +121,4 @@ function handle(fn) {
   };
 }
 
-module.exports = { q, err, same, signedIn, setLogin, clearLogin, body, log, handle };
+module.exports = { q, err, same, signedIn, setLogin, clearLogin, body, log, handle, readPass, checkAppPassword, SSO };
