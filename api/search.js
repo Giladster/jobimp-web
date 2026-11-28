@@ -44,7 +44,8 @@ async function results(user, picks) {
 async function rank(user, s) {
   const t0 = Date.now();
   const c = await S.candidates(s.filters, s.words, s.window_days);
-  const picks = c.rows.length ? await S.check(user.id, s.words, c.rows) : [];
+  const cap = s.filters?._cap;
+  const picks = c.rows.length ? await S.check(user.id, s.words, c.rows, cap === undefined ? undefined : cap) : [];
   await q(`update searches set results=$2, n=$3, rank_ms=$4, filters = filters || $5 where id=$1`,
     [s.id, JSON.stringify(picks), picks.length, Date.now() - t0, JSON.stringify({ _candidates: c.rows.length, _how: c.how, _db_ms: c.ms })]);
   return picks;
@@ -62,16 +63,17 @@ module.exports = A.handle(async (req, res) => {
     if (!hasKey()) throw err(503, 'The AI key is not set yet.');
     const t0 = Date.now();
     const windowDays = S.WINDOWS[b.window] || S.WINDOWS.week;
+    const cap = String(b.cap) in S.CAPS ? S.CAPS[String(b.cap)] : 20;
     const p = await S.plan(user.id, words);
     let pulls = [], note = '';
     if (S.has('APIFY_TOKEN')) {
-      pulls = await S.startPulls({ en: p.linkedin_keywords || words, he: p.hebrew_keywords || '', city: p.city || '' }, windowDays);
+      pulls = await S.startPulls({ en: p.linkedin_keywords || words, he: p.hebrew_keywords || '', city: p.city || '', terms: (p.title_words || []).slice(0, 3) }, windowDays, null, cap);
       const bad = pulls.filter(x => x.error).map(x => S.SITES[x.src].name);
       if (bad.length) note = `${bad.join(' and ')} ${bad.length > 1 ? 'are' : 'is'} not answering right now. Showing saved jobs from ${bad.length > 1 ? 'them' : 'it'}.`;
     } else note = 'Job sites are not connected yet. Showing saved jobs.';
     const keys = pulls.filter(x => x.key).map(x => x.key), running = pulls.some(x => x.status === 'running' || x.status === 'saving');
     const { rows: [s] } = await q(`insert into searches (user_id, words, filters, run_key, run_keys, pulled, status, window_days) values ($1,$2,$3,$4,$5,$6,$7,$8) returning *`,
-      [user.id, words, JSON.stringify({ ...p, _window: windowDays }), keys[0] || null, keys, pulls.some(x => x.started), running ? 'pulling' : 'done', windowDays]);
+      [user.id, words, JSON.stringify({ ...p, _window: windowDays, _cap: cap }), keys[0] || null, keys, pulls.some(x => x.started), running ? 'pulling' : 'done', windowDays]);
     const picks = await rank(user, s);
     const ms = Date.now() - t0;
     await q(`update searches set ms=$2 where id=$1`, [s.id, ms]);

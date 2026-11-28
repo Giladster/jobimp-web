@@ -13,6 +13,11 @@ const FRESH_H = 24;                     // a search pulled less than 24h ago is 
 const PULL_MAX = 100;                   // jobs per Apify run
 const RUN_MAX_USD = 0.5;                // hard spend cap per Apify run
 const RESULTS = 50;                     // results per search
+// Results cap the user picks (jobs asked from each site, and jobs shown). 0 = no cap (still a spend guard per run).
+const CAPS = { 10: 10, 20: 20, 50: 50, none: 0 };
+const NOCAP_MAX = 1000, NOCAP_USD = 3;
+const pullN = cap => (cap == null ? PULL_MAX : cap || NOCAP_MAX);
+const pullUsd = cap => (cap === 0 ? NOCAP_USD : RUN_MAX_USD);
 const WINDOWS = { day: 1, week: 7, month: 30 };
 const clip = (s, n) => { s = s == null ? '' : String(s); return s.length > n ? s.slice(0, n) + '…' : s; };
 const has = k => !!String(process.env[k] || '').trim();
@@ -29,9 +34,9 @@ const SITES = {
     name: 'LinkedIn',
     actors: [
       { id: 'curious_coder~linkedin-jobs-scraper',
-        input: (s, w) => ({ keywords: s.en, location: s.city ? `${s.city}, Israel` : 'Israel', datePosted: w <= 1 ? 'past24Hours' : w <= 7 ? 'pastWeek' : 'pastMonth', scrapeCompany: true, limitPerSource: PULL_MAX }) },
+        input: (s, w, n) => ({ keywords: s.en, location: s.city ? `${s.city}, Israel` : 'Israel', datePosted: w <= 1 ? 'past24Hours' : w <= 7 ? 'pastWeek' : 'pastMonth', scrapeCompany: true, limitPerSource: n }) },
       { id: 'valig~linkedin-jobs-scraper',
-        input: (s, w) => ({ keywords: s.en, location: s.city ? `${s.city}, Israel` : 'Israel', datePosted: w <= 1 ? 'r86400' : w <= 7 ? 'r604800' : 'r2592000', limit: PULL_MAX }) },
+        input: (s, w, n) => ({ keywords: s.en, location: s.city ? `${s.city}, Israel` : 'Israel', datePosted: w <= 1 ? 'r86400' : w <= 7 ? 'r604800' : 'r2592000', limit: n }) },
     ],
     map: x => {
       const li = link(first(x.link, x.url, x.jobUrl)), apply = link(first(x.applyUrl, x.applyLink));
@@ -46,9 +51,9 @@ const SITES = {
     name: 'Drushim',
     actors: [
       { id: 'memo23~drushim-scraper',
-        input: (s, w) => ({ query: [s.he, s.en].filter(Boolean), fromDate: new Date(Date.now() - w * 86400e3).toISOString(), includeExtendedMatches: false, maxItems: PULL_MAX }) },
+        input: (s, w, n) => ({ query: [s.he, s.en].filter(Boolean), fromDate: new Date(Date.now() - w * 86400e3).toISOString(), includeExtendedMatches: false, maxItems: n }) },
       { id: 'unfenced-group~drushim-scraper',
-        input: (s, w) => ({ searchTerms: [s.he, s.en].filter(Boolean), daysOld: Math.ceil(w), maxResults: PULL_MAX }) },
+        input: (s, w, n) => ({ searchTerms: [s.he, s.en].filter(Boolean), daysOld: Math.ceil(w), maxResults: n }) },
     ],
     map: x => ({ ext: first(x.jobId, x.jobHash, x.id), title: first(x.title, x.fullTitle), co: first(x.companyName, x.company, x.isConfidential ? 'Confidential' : null),
       loc: first(x.addresses?.[0]?.cityEnglish, x.addresses?.[0]?.city, x.primaryCityEn, x.primaryCity, x.cities?.[0]?.cityEn, Array.isArray(x.regions) ? x.regions[0] : x.region),
@@ -62,9 +67,9 @@ const SITES = {
     name: 'AllJobs',
     actors: [
       { id: 'memo23~alljobs-scraper',
-        input: (s, w) => ({ searchTerms: [s.he, s.en].filter(Boolean), postedWithinDays: Math.max(1, Math.ceil(w)), maxItems: PULL_MAX }) },
+        input: (s, w, n) => ({ searchTerms: [...new Map([s.he, s.en, ...(s.terms || [])].filter(Boolean).map(x => [x.toLowerCase().trim(), x.trim()])).values()].slice(0, 5), postedWithinDays: Math.max(1, Math.ceil(w)), maxItems: n }) },
       { id: 'unfenced-group~alljobs-co-il-scraper',
-        input: (s, w) => ({ searchQuery: s.he || s.en, daysOld: Math.max(1, Math.ceil(w)), maxResults: PULL_MAX }) },
+        input: (s, w, n) => ({ searchQuery: s.he || s.en, daysOld: Math.max(1, Math.ceil(w)), maxResults: n }) },
     ],
     map: x => ({ ext: first(x.jobId, x.id), title: x.title, co: first(x.company, x.companyName),
       loc: first(x.locality, x.location, Array.isArray(x.locations) ? x.locations[0] : null, x.region),
@@ -94,6 +99,9 @@ alter table search_runs add column if not exists source text not null default 'l
 alter table search_runs add column if not exists actor text;
 alter table search_runs add column if not exists covered_from timestamptz;
 alter table search_runs add column if not exists window_days numeric;
+alter table search_runs add column if not exists cap int;
+alter table search_runs add column if not exists s jsonb;
+alter table search_runs add column if not exists tried text[];
 create table if not exists searches (
   id bigserial primary key, at timestamptz not null default now(), user_id text, words text not null, filters jsonb,
   run_key text, pulled boolean not null default false, status text not null default 'done', results jsonb, n int, ms int, rank_ms int, error text);
@@ -156,31 +164,37 @@ async function health(src, actor, ok, error, jobs) {
 
 // Starts a pull for one site. Asks only for what is missing:
 // nothing if the same search covered this window in the last 24 hours, else only the days since the last pull (or the whole window).
-async function startPull(src, s, windowDays) {
+async function startPull(src, s, windowDays, cap) {
   const site = SITES[src], key = runKey(src, s.en || s.he, s.city), now = Date.now(), want = now - windowDays * 86400e3;
   const { rows: [old] } = await q(`select * from search_runs where key=$1`, [key]);
   if (old && (old.status === 'running' || old.status === 'saving') && now - new Date(old.started_at) < 10 * 60e3) return { key, started: false, status: 'running' };
   const doneAt = old?.status === 'done' && old.done_at ? +new Date(old.done_at) : 0, from = old?.covered_from ? +new Date(old.covered_from) : Infinity;
-  if (doneAt && now - doneAt < FRESH_H * 3600e3 && from <= want + 3600e3) return { key, started: false, status: 'done' };
+  // The last pull was capped lower than now asked (and hit its cap)? Then it does not cover this search.
+  const oldCap = old ? pullN(old.cap) : 0, n = pullN(cap);
+  const capOk = !old || oldCap >= n || (old.items != null && old.items < oldCap);
+  if (doneAt && capOk && now - doneAt < FRESH_H * 3600e3 && from <= want + 3600e3) return { key, started: false, status: 'done' };
   // Covered before? Then only the gap since the last pull.
-  const gapDays = doneAt && from <= want ? (now - doneAt) / 86400e3 + 0.05 : windowDays;
+  const gapDays = doneAt && capOk && from <= want ? (now - doneAt) / 86400e3 + 0.05 : windowDays;
   const pullDays = Math.min(windowDays, gapDays);
   const actor = await pickActor(src);
   let d;
-  try { d = await apify(`/acts/${actor.id}/runs?maxItems=${PULL_MAX}&maxTotalChargeUsd=${RUN_MAX_USD}`, { method: 'POST', body: JSON.stringify(actor.input(s, pullDays)) }); }
+  try { d = await runActor(actor, s, pullDays, cap); }
   catch (e) { await health(src, actor.id, false, e.message); O.log('error', 'apify', `${site.name} pull could not start (${actor.id}): ${e.message}`); throw e; }
-  const coveredFrom = doneAt && from <= want ? from : now - pullDays * 86400e3;
+  const coveredFrom = doneAt && capOk && from <= want ? from : now - pullDays * 86400e3;
   await q(`insert into search_runs (key, source, actor, words, location, run_id, dataset_id, status, started_at, done_at, items, cost_usd, error, covered_from, window_days)
       values ($1,$2,$3,$4,$5,$6,$7,'running',now(),null,null,null,null,to_timestamp($8 / 1000.0),$9)
     on conflict (key) do update set actor=$3, run_id=$6, dataset_id=$7, status='running', started_at=now(), done_at=null, items=null, cost_usd=null, error=null, covered_from=to_timestamp($8 / 1000.0), window_days=$9`,
     [key, src, actor.id, s.en || s.he, s.city || 'Israel', d.data.id, d.data.defaultDatasetId, coveredFrom, +pullDays.toFixed(2)]);
+  await q(`update search_runs set cap=$2, s=$3, tried=$4 where key=$1`, [key, cap ?? null, JSON.stringify(s), [actor.id]]);
   O.log('info', 'apify', `${site.name} pull started: "${s.en}${s.he ? ' / ' + s.he : ''}" ${s.city || 'Israel'}, last ${pullDays.toFixed(1)} days (${actor.id})`, { run: d.data.id });
   return { key, started: true, status: 'running' };
 }
 
+const runActor = (actor, s, days, cap) => apify(`/acts/${actor.id}/runs?maxItems=${pullN(cap)}&maxTotalChargeUsd=${pullUsd(cap)}`, { method: 'POST', body: JSON.stringify(actor.input(s, days, pullN(cap))) });
+
 // Starts all sites (one failing site does not stop the others).
-async function startPulls(s, windowDays, only) {
-  const out = await Promise.all(SITE_KEYS.filter(k => !only || only.includes(k)).map(src => startPull(src, s, windowDays).catch(e => ({ key: null, src, error: e.message }))));
+async function startPulls(s, windowDays, only, cap) {
+  const out = await Promise.all(SITE_KEYS.filter(k => !only || only.includes(k)).map(src => startPull(src, s, windowDays, cap).catch(e => ({ key: null, src, error: e.message }))));
   return out;
 }
 
@@ -207,8 +221,21 @@ async function checkPull(key) {
   const { rowCount } = await q(`update search_runs set status='saving' where key=$1 and status='running'`, [key]);
   if (!rowCount) return { status: 'saving' };
   try {
-    const items = await apify(`/datasets/${r.dataset_id}/items?clean=true&format=json&limit=${PULL_MAX * 2}`);
+    const items = await apify(`/datasets/${r.dataset_id}/items?clean=true&format=json&limit=${pullN(r.cap) * 2}`);
     const list = Array.isArray(items) ? items : [];
+    // The scraper did not accept our search words (e.g. AllJobs: "Nothing to scrape"): try the other scraper of this site right away.
+    if (!list.length && /nothing to scrape|provide|no (valid )?(search|input)|invalid input/i.test(d.statusMessage || '')) {
+      await health(r.source, r.actor, false, `Did not accept the search: ${clip(d.statusMessage, 200)}`);
+      const next = site.actors.find(a => !(r.tried || [r.actor]).includes(a.id));
+      if (next && r.s) {
+        try {
+          const nd = await runActor(next, r.s, +r.window_days || 7, r.cap);
+          await q(`update search_runs set actor=$2, run_id=$3, dataset_id=$4, status='running', started_at=now(), tried=array_append(coalesce(tried, '{}'), $2) where key=$1`, [key, next.id, nd.data.id, nd.data.defaultDatasetId]);
+          O.log('warn', 'apify', `${site.name}: ${r.actor} did not accept "${r.words}" (${clip(d.statusMessage, 120)}). Trying ${next.id}.`, { run: nd.data.id });
+          return { status: 'running', since: new Date() };
+        } catch (e) { await health(r.source, next.id, false, e.message); }
+      }
+    }
     const n = await saveListings(r.source, list);
     await q(`update search_runs set status='done', done_at=now(), items=$2, cost_usd=$3 where key=$1`, [key, n, cost]);
     // Items came back but none could be read: the scraper's output changed. Count it as a failure so the backup takes over.
@@ -230,7 +257,7 @@ async function stopPull(key) {
   try {
     const d = (await apify(`/actor-runs/${r.run_id}/abort`, { method: 'POST' })).data;
     cost = d?.usageTotalUsd ?? null;
-    const items = await apify(`/datasets/${r.dataset_id}/items?clean=true&format=json&limit=${PULL_MAX * 2}`);
+    const items = await apify(`/datasets/${r.dataset_id}/items?clean=true&format=json&limit=${pullN(r.cap) * 2}`);
     n = await saveListings(r.source, Array.isArray(items) ? items : []);
   } catch (e) { O.log('warn', 'apify', `Stop: ${e.message}`, { run: r.run_id }); }
   await q(`update search_runs set status='stopped', done_at=now(), items=$2, cost_usd=$3, error='stopped by user' where key=$1`, [key, n, cost]);
@@ -417,13 +444,14 @@ async function candidates(p, words, windowDays) {
   return { rows, ms: Date.now() - t0, how: 'words' };
 }
 
-async function check(uid, words, rows) {
+async function check(uid, words, rows, cap) {
   if (!rows.length) return [];
-  const top = rows.slice(0, 60);
+  const max = cap == null ? RESULTS : cap || 60;
+  const top = rows.slice(0, Math.max(60, max));
   const list = top.map(l => { const f = l.facts || {}; return `<job id="${l.id}">${l.title} | ${l.co} | ${l.loc || ''}${l.min_years != null ? ` | min ${l.min_years} years` : ''}${f.summary ? `\nSummary: ${f.summary}` : ''}${f.must?.length ? `\nMust: ${f.must.join('; ')}` : ''}${f.advantages?.length ? `\nAdvantages: ${f.advantages.join('; ')}` : ''}${!l.facts ? `\n${clip(l.descr, 600)}` : ''}</job>`; }).join('\n');
   const out = await agentCall(uid, `${words}  (checking ${top.length} jobs)`, `<user_search>${clip(words, 500)}</user_search>\n<jobs>\n${list}\n</jobs>\nDo job 2.`, Pick, { step: 'check', jobs: top.length });
   const ids = new Set(top.map(l => +l.id));
-  return out.picks.filter(p => ids.has(p.id)).slice(0, RESULTS);
+  return out.picks.filter(p => ids.has(p.id)).slice(0, max);
 }
 
-module.exports = { init, startPulls, checkPull, stopPull, enrich, plan, candidates, check, SITES, SITE_KEYS, WINDOWS, RESULTS, has, isVec: () => vec };
+module.exports = { init, startPulls, checkPull, stopPull, enrich, plan, candidates, check, SITES, SITE_KEYS, WINDOWS, RESULTS, CAPS, has, isVec: () => vec };
