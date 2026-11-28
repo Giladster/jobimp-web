@@ -56,6 +56,42 @@ function bars(values, labels, fmt) {
   return `<div class="chart" id="${id}"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img">${rects}<line x1="0" y1="100" x2="100" y2="100" stroke="var(--line)" stroke-width="0.5" vector-effect="non-scaling-stroke"/></svg>
     <div class="tip"></div><div class="axis"><span>${esc(labels[0] || '')}</span><span>${esc(labels[labels.length - 1] || '')}</span></div></div>`;
 }
+/* Horizontal funnel: one shape per step, height = share of sign-ups. Hover shows details. */
+function funnelViz(steps, f) {
+  const n = steps.length, W = 1000, H = 220, mid = H / 2, sw = W / n, minH = 6;
+  const base = i => (i === 4 ? f.old7 : f.signed);
+  const hOf = v => (f.signed ? Math.max(minH, (v / f.signed) * H) : minH);
+  const hs = steps.map(([, v]) => hOf(v));
+  const shapes = steps.map(([, v], i) => {
+    const x0 = i * sw + (i ? 2 : 0), x1 = (i + 1) * sw - (i < n - 1 ? 2 : 0), h0 = hs[i], h1 = i < n - 1 ? hs[i + 1] : hs[i];
+    const op = (1 - i * 0.14).toFixed(2);
+    return `<path d="M${x0},${mid - h0 / 2} L${x1},${mid - h1 / 2} L${x1},${mid + h1 / 2} L${x0},${mid + h0 / 2} Z" fill="var(--accent)" opacity="${op}" data-i="${i}" class="fseg"/>`;
+  }).join('');
+  const id = 'f' + Math.random().toString(36).slice(2);
+  setTimeout(() => {
+    const el = document.getElementById(id); if (!el) return;
+    const tip = el.querySelector('.ftip');
+    el.querySelectorAll('[data-i]').forEach(r => {
+      const i = +r.dataset.i, [t, v, s] = steps[i];
+      const show = e => {
+        const prev = i ? steps[i - 1][1] : null, box = el.getBoundingClientRect();
+        el.querySelectorAll('.fseg').forEach(p => p.classList.toggle('dimmed', +p.dataset.i !== i));
+        tip.innerHTML = `<b>${esc(t)}</b><div class="dim">${esc(s)}</div>
+          <div class="frow"><span>Users</span><b>${num(v)}</b></div>
+          ${i ? `<div class="frow"><span>${i === 4 ? 'Of users 7+ days old' : 'Of all sign-ups'}</span><b>${pct(v, base(i))}</b></div>` : ''}
+          ${i && i < 4 ? `<div class="frow"><span>From step before</span><b>${pct(v, prev)}</b></div><div class="frow"><span>Dropped here</span><b>${num(Math.max(0, prev - v))}</b></div>` : ''}`;
+        tip.style.display = 'block';
+        const x = Math.min(Math.max(e.clientX - box.left, 90), box.width - 90);
+        tip.style.left = x + 'px'; tip.style.top = (e.clientY - box.top - 14) + 'px';
+      };
+      r.addEventListener('mousemove', show);
+      r.addEventListener('mouseleave', () => { tip.style.display = 'none'; el.querySelectorAll('.fseg').forEach(p => p.classList.remove('dimmed')); });
+    });
+  });
+  const cols = steps.map(([t, v], i) => `<div data-i="${i}"><div class="fname">${esc(t)}</div><div class="fnum">${num(v)}</div><div class="faint">${i ? pct(v, base(i)) : '100%'}</div></div>`).join('');
+  return `<div class="fwrap"><div class="ffunnel" id="${id}"><div class="fcols">${cols}</div>
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="User funnel">${shapes}</svg><div class="ftip"></div></div></div>`;
+}
 const chartCard = (title, total, values, labels, fmt) => `<div class="card"><div class="row"><b class="grow">${esc(title)}</b><span class="dim">${esc(total)}</span></div><div style="margin-top:12px">${bars(values, labels, fmt)}</div></div>`;
 
 /* ---------- login ---------- */
@@ -139,10 +175,8 @@ const VIEWS = {
     ];
     m.innerHTML = head('User funnel', 'Where users drop off, from sign-up to coming back.') + `
       <div class="row" style="margin-bottom:16px">${[[0, 'All time'], [90, 'Joined last 90 days'], [30, 'Last 30 days'], [7, 'Last 7 days']].map(([d, t]) => `<button class="${d === days ? 'primary' : ''}" onclick="location.hash='funnel/${d}'">${t}</button>`).join('')}</div>
-      <div class="card funnel">${steps.map(([t, v, s], i) => `<div class="step"><div><b>${t}</b><div class="faint" style="font-size:11px">${s}</div></div>
-        <div class="bar"><i style="width:${f.signed ? Math.max(0.5, (v / f.signed) * 100) : 0}%"></i></div>
-        <div style="text-align:right"><b>${num(v)}</b> <span class="dim">${i ? pct(v, i === 4 ? f.old7 : f.signed) : ''}</span></div></div>`).join('')}</div>
-      <p class="faint">The % is out of all sign-ups. "Came back" counts users who opened the app on day 7 or later after joining (tracked from now on).</p>`;
+      <div class="card">${funnelViz(steps, f)}</div>
+      <p class="faint">Hover a step for details. Size = share of all sign-ups. "Came back" counts users who opened the app on day 7 or later after joining (tracked from now on).</p>`;
   },
 
   /* ---------- Agents ---------- */
