@@ -407,13 +407,12 @@ Job 1 (when given <user_search>): turn the user's words (English or Hebrew) into
 - posted_days: if the user asked for recent jobs (e.g. "this week" = 7), the days; else null.
 - meaning: one English sentence with everything else the user cares about (background, skills, industry, company type), e.g. "jobs that give an advantage to a customer success background". "" if nothing else.
 
-Job 2 (when given <user_search> and <jobs>): check each job against the user's words, in two steps.
-Step 1, the title decides. Judge each job by its title alone, against the role(s) the user asked for.
-- Good fit (close=false): the title names the same role: same words, or a true synonym or the Hebrew name (e.g. "AI Solutions Lead" or "Head of AI Solutions" for "AI Solutions Manager"; "GTM Engineer" or "Go-To-Market Engineer" for "GTM Engineer").
-- Close match (close=true): the title has the same core role but a different level or a neighbor title (e.g. "AI Solutions Architect" or "Solutions Engineer" for "AI Solutions Manager").
-- Drop every other title, whatever the post says inside (e.g. for "AI solutions manager": drop "AI Project Manager", "Product Manager", "Product Marketing Manager", "Technical Account Manager").
-Step 2, only for jobs kept in step 1: use the post content to order them, best first (the user's other wishes, e.g. "customer success is an advantage"), and drop ones that clearly ask for more years than the user has.
-For each kept job write why: a short plain reason (max 12 words) that names the matching fact, e.g. "Asks 1-2 years; customer success is an advantage". For a close match, say what differs.`;
+Job 2 (when given <user_search> and <jobs>): the job sites already searched by the role title, and their results are mostly right. Your job is to order them and drop only clear misses.
+- Keep jobs whose title is the asked role, or a related role in the same line of work. Example for "GTM Engineer": keep GTM Engineer, GTM AI Engineer, GTM Lead, RevOps / GTM Engineer, Solutions Engineer, Sales Engineer, Marketing Automation, GTM Specialist.
+- Drop jobs from a different line of work, even if the post mentions the words (e.g. a Product Manager or a Data Scientist for a "GTM Engineer" search). Also drop jobs that clearly ask for more years than the user has.
+- Order: titles that name the asked role first, then related titles. Inside each, use the post content and the user's other wishes (e.g. "software development is an advantage").
+- Set close=false for every kept job.
+For each kept job write why: a short plain reason (max 12 words) that names the matching fact, e.g. "Asks 1-2 years; customer success is an advantage".`;
 const SEARCH_DEF = { name: 'Search agent', job: 'Turns the user\'s search words into filters and a meaning search, then checks the top jobs one by one and explains why each fits.',
   kind: 'AI task (plan + check)', tools: [], prompt: SEARCH_PROMPT, model: 'claude-opus-5-5', effort: 'low', max_tokens: 6000 };
 
@@ -478,7 +477,7 @@ async function check(uid, words, rows, cap) {
   const out = await agentCall(uid, `${words}  (checking ${top.length} jobs)`, `<user_search>${clip(words, 500)}</user_search>\n<jobs>\n${list}\n</jobs>\nDo job 2.`, Pick, { step: 'check', jobs: top.length });
   const ids = new Set(top.map(l => +l.id));
   const ok = out.picks.filter(p => ids.has(p.id)).map(p => ({ ...p, why: String(p.why || '').replace(/^close:\s*/i, '') }));
-  return [...ok.filter(p => !p.close).slice(0, max), ...ok.filter(p => p.close).slice(0, max)];
+  return ok.map(p => ({ ...p, close: false })).slice(0, max);
 }
 
 module.exports = { embedOk, init, startPulls, checkPull, stopPull, enrich, plan, candidates, check, SITES, SITE_KEYS, WINDOWS, RESULTS, CAPS, has, isVec: () => vec };
