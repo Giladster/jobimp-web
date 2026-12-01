@@ -280,26 +280,31 @@ const VIEWS = {
         <label>Account<select id="ed"><option value="0">Active</option><option value="1" ${u.disabled ? 'selected' : ''}>Paused (can't use the app)</option></select></label>
       </div><label>Admin note (only you see this)<textarea id="eo" rows="2">${esc(u.admin_note || '')}</textarea></label>
       <div class="row" style="margin-top:10px"><button class="primary" id="es">Save</button>
-        <span class="faint">Gmail watch ends ${u.gmail_watch_exp ? dt(+u.gmail_watch_exp) : '–'} · Calendar watch ends ${u.cal_exp ? dt(+u.cal_exp) : '–'} · Time zone ${esc(u.tz)}</span></div></div>
+        <span class="faint">${live('Instant Gmail updates', u.gmail_watch_exp)} · ${live('Instant Calendar updates', u.cal_exp)} · Time zone ${esc(u.tz)}</span></div></div>
       <div class="tabs" id="tabs">${[['chats', 'Agent chats'], ['emails', 'Emails read'], ['ai', 'All AI calls'], ['undo', 'Agent changes'], ['logs', 'Logs'], ['jobs', 'Jobs']].map(([k, t], i) => `<button data-k="${k}" class="${i ? '' : 'on'}">${t}</button>`).join('')}</div>
       <div id="tab"></div>`;
     $('#es').onclick = async () => {
       try { await api('user_update', { id: u.id, name: $('#en').value, close_days: +$('#ec').value, disabled: $('#ed').value === '1', admin_note: $('#eo').value }); toast('Saved'); }
       catch (e) { toast(e.message, true); }
     };
+    let tabDays = 0, tabK = 'chats';
     const show = async k => {
       document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.k === k));
       const box = $('#tab');
       if (k === 'jobs') { box.innerHTML = table(['Company', 'Role', 'Status', 'Source', 'Applied', 'Steps', 'Updated'], jobs.map(j => [esc(j.co) + (j.removed ? ' ' + pill('removed') : ''), esc(j.role), esc(j.status), esc(j.src), j.applied ? day(j.applied) : '–', num(j.steps), dt(j.updated_at)]), 'No jobs.'); return; }
       box.innerHTML = '<p class="dim">Loading…</p>';
-      let off = 0;
+      tabK = k; let off = 0;
+      const range = `<div class="row" style="margin-bottom:12px">${[[1, '24 hours'], [7, '7 days'], [30, '30 days'], [0, 'All']].map(([d, t]) => `<button data-days="${d}" class="${d === tabDays ? 'primary' : ''}">${t}</button>`).join('')}</div>`;
       const more = async () => {
-        const { rows } = await api('user_items', { id: u.id, kind: k, offset: off, limit: 30 });
+        const { rows } = await api('user_items', { id: u.id, kind: k, offset: off, limit: 30, days: tabDays });
         off += rows.length;
         const html = rows.map(r => itemHtml(k, r)).join('');
-        if (off === rows.length) box.innerHTML = k === 'chats' || k === 'ai' ? '<div id="list"></div>' : `<div class="tablewrap"><table><tbody id="list"></tbody></table></div>`;
+        if (off === rows.length) {
+          box.innerHTML = range + (k === 'chats' || k === 'ai' ? '<div id="list"></div>' : `<div class="tablewrap"><table><tbody id="list"></tbody></table></div>`);
+          box.querySelectorAll('[data-days]').forEach(b => { b.onclick = () => { tabDays = +b.dataset.days; show(tabK); }; });
+        }
         $('#list').insertAdjacentHTML('beforeend', html);
-        if (!off) $('#list').innerHTML = '<div class="empty">Nothing yet.</div>';
+        if (!off) $('#list').innerHTML = `<div class="empty">Nothing ${tabDays === 1 ? 'in the last 24 hours' : tabDays ? `in the last ${tabDays} days` : 'yet'}.</div>`;
         const old = $('#tmore'); if (old) old.remove();
         if (rows.length === 30) { box.insertAdjacentHTML('beforeend', '<div style="margin-top:12px"><button id="tmore">Load more</button></div>'); $('#tmore').onclick = more; }
       };
@@ -489,6 +494,8 @@ function logRow(r) {
     <td>${r.user_id ? `<a href="#user/${encodeURIComponent(r.user_id)}" onclick="event.stopPropagation()">${esc(r.email || r.user_id)}</a>` : ''}</td><td>${esc(r.msg)}</td></tr>` +
     (r.meta ? `<tr hidden data-meta="1"><td colspan="5"><div class="pre">${esc(JSON.stringify(r.meta, null, 2))}</div></td></tr>` : '');
 }
+// Google "watch": tells the app the moment a new email or event arrives. Lasts 7 days; the daily job renews it.
+const live = (t, exp) => !exp ? `${t}: off` : +exp > Date.now() ? `${t}: on (until ${dt(+exp)}, renews daily)` : `${t}: <span class="lv-error">stopped ${dt(+exp)}</span>`;
 function itemHtml(k, r) {
   if (k === 'chats') return `<div class="chat"><div class="row"><span class="faint">${dt(r.at)}</span>${r.ok ? '' : pill('error', 'bad')}<span class="faint grow" style="text-align:right">${big(r.input_tokens + r.cache_read)} in · ${big(r.output_tokens)} out · ${money(r.cost)} · ${ms(r.ms)}${r.meta?.tools?.length ? ' · tools: ' + esc(r.meta.tools.join(', ')) : ''}</span></div>
     <div class="q">${esc(r.input || '')}</div><div class="a">${esc(r.output || r.error || '')}</div></div>`;
