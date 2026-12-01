@@ -1,0 +1,9 @@
+{
+  "name": "jobimp-admin",
+  "private": true,
+  "description": "JobImp admin app: its own site, same database as the main app",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.12.0",
+    "pg": "^8.23.1"
+  }
+}
