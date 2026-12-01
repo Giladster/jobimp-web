@@ -115,7 +115,7 @@ function srow(r){
       ${r.site?`<a href="${esc(r.site)}" target="_blank" rel="noopener" class="link sm">Company site</a>`:''}
       <span class="sapw">${r.applied?`<span class="st applied">Applied</span>`:`<button class="pbtn sm" data-sapplied="${r.id}">Applied</button>`}<button class="sq" data-stip="${r.id}" aria-label="What is Applied?">?</button></span>
     </div>${SRC.tip===r.id?`<div class="stip">When the company's "thanks for applying" email reaches your Gmail, we mark it Applied by ourselves. No email? Tap Applied, and we open a card for this job in My jobs.</div>`:''}
-  </div></div>`;
+  </div>${r.reqs?.length?`<ul class="sreq">${r.reqs.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}</div>`;
 }
 function renderSearch(){
   const busyTxt=SRC.busy?'The search agent is reading your words…':SRC.pulling?(SRC.stopping?'Stopping… keeping the jobs found so far.':SRC.stage==='reading'?`Reading the new jobs… ${SRC.left?SRC.left+' left':''}`:`Still searching ${SRC.sites?.length?SRC.sites.join(', '):'job sites'}… ${SRC.res.length?'new jobs join the list as they arrive.':'this takes 1 to 3 minutes. You can leave this page.'}`):'';

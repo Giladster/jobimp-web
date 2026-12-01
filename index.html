@@ -576,6 +576,8 @@ button.sd.on:not(.cur) .d{outline:2px solid rgba(237,237,239,.6);outline-offset:
 .sbusy{display:flex;align-items:center;justify-content:flex-start;text-align:left;gap:10px;font-size:14px;color:var(--muted);margin:6px 0 12px}
 .sspin{width:14px;height:14px;border-radius:50%;border:1.6px solid var(--line);border-top-color:var(--accent);animation:spin .9s linear infinite;flex:none}
 .snear{display:block;margin:18px 0 6px}
+.sreq{flex:0 0 230px;margin:2px 0 0 18px;padding:0 0 0 16px;font-size:12.6px;line-height:1.45;color:var(--muted)}.sreq li{margin:0 0 4px}.sreq li::marker{color:var(--faint)}
+@media (max-width:760px){.sres{flex-wrap:wrap}.sreq{flex-basis:100%;margin:8px 0 0 52px}}
 .sfade{animation:sfade .45s ease both}@keyframes sfade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.sfade{animation:none}}
 @keyframes spin{to{transform:rotate(360deg)}}
 .slbl{margin-top:8px}

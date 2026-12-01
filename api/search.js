@@ -19,7 +19,7 @@ async function results(user, picks) {
   if (!picks?.length) return [];
   const ids = picks.map(p => +p.id);
   const [{ rows: ls }, { rows: acts }, { rows: mine }] = await Promise.all([
-    q(`select id, src, title, co, loc, posted, url, apply_url, co_site, co_logo, applicants, min_years, remote from listings where id = any($1::bigint[])`, [ids]),
+    q(`select id, src, title, co, loc, posted, url, apply_url, co_site, co_logo, applicants, min_years, remote, facts from listings where id = any($1::bigint[])`, [ids]),
     q(`select listing_id, kind from listing_actions where user_id=$1 and listing_id = any($2::bigint[])`, [user.id, ids]),
     q(`select co, role, status from jobs where user_id=$1 and not removed`, [user.id]),
   ]);
@@ -32,9 +32,12 @@ async function results(user, picks) {
     const k = norm(l.co) + '|' + norm(l.title);
     const twin = seen.get(k);
     if (twin) { if (!twin.also.some(a => a.src === l.src) && twin.src !== l.src) twin.also.push({ src: l.src, name: SN(l.src), url: l.url, id: +l.id }); twin.applied ||= did(+l.id, 'applied'); continue; }
+    // Top 3 requirements for the row: years first, then the first must-haves.
+    const must = (l.facts?.must || []).filter(m => l.min_years == null || !/\byears?\b|שנ(ה|ים|ות)/i.test(m)).map(m => String(m).length > 70 ? String(m).slice(0, 68).trim() + '…' : String(m));
+    const reqs = l.facts ? [l.min_years != null ? `${l.min_years}+ years experience` : 'Years not stated', ...must].slice(0, 3) : [];
     const n = norm(l.co), had = mine.find(j => norm(j.co) === n && j.status !== 'saved');
     const r = { id: +l.id, src: l.src, srcName: SN(l.src), title: l.title, co: l.co, loc: l.loc || '', posted: l.posted, url: l.url, apply: l.apply_url, site: l.co_site, logo: l.co_logo,
-      applicants: l.applicants, years: l.min_years, remote: l.remote, why: p.why || '', close: !!p.close, opened: did(+l.id, 'opened'), applied: did(+l.id, 'applied'), also: [],
+      applicants: l.applicants, years: l.min_years, remote: l.remote, reqs, why: p.why || '', close: !!p.close, opened: did(+l.id, 'opened'), applied: did(+l.id, 'applied'), also: [],
       appliedCo: !did(+l.id, 'applied') && had ? `You applied to ${l.co} before` : '' };
     seen.set(k, r); out.push(r);
   }
