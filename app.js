@@ -117,8 +117,21 @@ function srow(r){
     </div>${SRC.tip===r.id?`<div class="stip">When the company's "thanks for applying" email reaches your Gmail, we mark it Applied by ourselves. No email? Tap Applied, and we open a card for this job in My jobs.</div>`:''}
   </div>${r.reqs?.length?`<ul class="sreq">${r.reqs.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}</div>`;
 }
+// Progress while the sites run (Gilad): the list shows once, already sorted, when the search is done.
+const SITE_S={LinkedIn:120,Drushim:90,AllJobs:90};
+function progPct(){if(SRC.stage==='reading')return 92+Math.min(6,(SRC.readT?(Date.now()-SRC.readT)/1500:0));
+  const names=[...new Set([...(SRC.done||[]),...(SRC.sites||[]),...(SRC.failed||[])])];if(!names.length)return Math.min(10,(Date.now()-SRC.t0)/1000);
+  const el=(Date.now()-SRC.t0)/1000,per=names.map(n=>(SRC.done||[]).includes(n)||(SRC.failed||[]).includes(n)?100:Math.min(95,el/(SITE_S[n]||90)*100));
+  return Math.round(per.reduce((a,b)=>a+b,0)/per.length*0.9)}
+function progHtml(){const names=[...new Set([...(SRC.done||[]),...(SRC.sites||[]),...(SRC.failed||[])])].sort((a,b)=>(b==='LinkedIn')-(a==='LinkedIn'));
+  const st=n=>(SRC.done||[]).includes(n)?'<b>✓</b>':(SRC.failed||[]).includes(n)?'<span class="sx">no answer</span>':'<span class="sspin"></span>';
+  return `<div class="sprog"><div class="sprogbar"><i style="width:${progPct()}%"></i></div>
+    <div class="sprogt">${SRC.stopping?'Stopping… keeping the jobs found so far.':SRC.stage==='reading'?'Reading and sorting the jobs…':names.length?names.map(n=>`<span class="sps">${esc(n)} ${st(n)}</span>`).join(''):'Starting the job sites…'}
+    ${!SRC.stopping&&SRC.stage!=='reading'?`<button class="link sm sstop" data-sstop>Stop</button>`:''}</div>
+    <div class="sprogn">Results show here when the search is done, best fit first. Up to 2 minutes. You can leave this page.</div></div>`}
+setInterval(()=>{if(SRC.pulling&&view==='alerts'&&!document.hidden){const b=document.querySelector('.sprogbar i');if(b)b.style.width=progPct()+'%'}},1000);
 function renderSearch(){
-  const busyTxt=SRC.busy?'The search agent is reading your words…':SRC.pulling?(SRC.stopping?'Stopping… keeping the jobs found so far.':SRC.stage==='reading'?`Reading the new jobs… ${SRC.left?SRC.left+' left':''}`:`Still searching ${SRC.sites?.length?SRC.sites.join(', '):'job sites'}… ${SRC.res.length?'new jobs join the list in best-fit order.':'this takes 1 to 3 minutes. You can leave this page.'}`):'';
+  const busyTxt=SRC.busy?'The search agent is reading your words…':'';
   const all=SRC.res,inF=r=>SRC.srcF==='All'||r.srcName===SRC.srcF||(r.also||[]).some(a=>a.name===SRC.srcF);
   const filt=all.filter(inF).filter(r=>!r.close),near=all.filter(inF).filter(r=>r.close),list=filt.slice(0,SRC.shown);
   const SNAMES=['All','LinkedIn','Drushim','AllJobs'];
@@ -128,9 +141,9 @@ function renderSearch(){
   <div class="swin"><span>Results</span>${[['10','10'],['20','20'],['50','50'],['none','No cap']].map(([k,l])=>`<button type="button" class="chip" data-scap="${k}" aria-pressed="${SRC.cap===k}">${l}</button>`).join('')}</div>
   ${SRC.recent?.length&&!SRC.id?`<div class="srec">${SRC.recent.slice(0,6).map(r=>`<button class="chip" data-srec="${esc(r.words)}">${esc(r.words.length>40?r.words.slice(0,40)+'…':r.words)}</button>`).join('')}</div>`:''}
   ${planChips(SRC.plan)}
-  ${busyTxt?`<div class="sbusy"><span class="sspin"></span><span>${busyTxt}</span>${SRC.pulling&&!SRC.stopping&&SRC.stage!=='reading'?`<button class="link sm sstop" data-sstop>Stop</button>`:''}</div>`:''}
-  ${SRC.note?`<div class="note">${esc(SRC.note)}</div>`:''}${SRC.failed?.length?`<div class="note">${esc(SRC.failed.join(' and '))} did not answer this time. Showing saved jobs.</div>`:''}`;
-  if(SRC.id){
+  ${busyTxt?`<div class="sbusy"><span class="sspin"></span><span>${busyTxt}</span></div>`:''}${SRC.pulling?progHtml():''}
+  ${SRC.note?`<div class="note">${esc(SRC.note)}</div>`:''}${SRC.failed?.length&&!SRC.pulling?`<div class="note">${esc(SRC.failed.join(' and '))} did not answer this time.</div>`:''}`;
+  if(SRC.id&&!SRC.pulling){
     if(all.length)h+=`<div class="tabsline">${SNAMES.map(n=>`<button class="${n===SRC.srcF?'on':''}" data-ssrc="${n}">${n}<span class="n">${n==='All'?all.filter(r=>!r.close).length:all.filter(r=>!r.close&&(r.srcName===n||(r.also||[]).some(a=>a.name===n))).length}</span></button>`).join('')}</div>`;
     h+=`<div class="lblrow slbl"><div class="lbl">${filt.length?`${filt.length} jobs, best fit first`:''}</div>${SRC.words?`<button class="link sm" data-ssave>Save search</button>`:''}</div>`;
     if(!filt.length&&!SRC.busy)h+=`<div class="empty">${SRC.pulling?'Jobs will show here as soon as they arrive.':near.length?'No exact fits yet.':'No jobs fit yet. Try fewer words.'}</div>`;
@@ -157,7 +170,7 @@ function renderSearch(){
 }
 async function runSearch(words){
   words=String(words||'').trim();if(words.length<2){toast('Type what job you are looking for.');return}
-  SRC.words=words;SRC.draft=null;SRC.busy=true;SRC.res=[];SRC.id=null;SRC.plan=null;SRC.note='';SRC.failed=[];SRC.shown=15;SRC.pulling=false;SRC.stopping=false;SRC.srcF='All';SRC.sites=[];SRC.seen=new Map();SRC.near=false;renderSearch();
+  SRC.words=words;SRC.draft=null;SRC.busy=true;SRC.res=[];SRC.t0=Date.now();SRC.done=[];SRC.readT=0;SRC.id=null;SRC.plan=null;SRC.note='';SRC.failed=[];SRC.shown=15;SRC.pulling=false;SRC.stopping=false;SRC.srcF='All';SRC.sites=[];SRC.seen=new Map();SRC.near=false;renderSearch();
   try{const d=await api('/api/search',{op:'search',words,window:SRC.win,cap:SRC.cap});SRC.id=d.id;SRC.plan=d.plan;SRC.res=d.results||[];SRC.pulling=d.pulling;SRC.note=d.note||'';SRC.recent=null;
     if(SRC.pulling)pollSearch(d.id)}
   catch(x){toast(x.message||'Search did not work.')}
@@ -170,7 +183,7 @@ async function pollSearch(id){
   while(SRC.id===id&&SRC.pulling&&Date.now()-t0<8*60e3){
     await new Promise(r=>setTimeout(r,SRC.stage==='reading'?1500:5000));
     if(SRC.id!==id)return;
-    try{const d=await api('/api/search',{op:'status',id});SRC.pulling=d.pulling;SRC.stage=d.stage||'';SRC.left=d.left||0;SRC.sites=d.sites||[];SRC.failed=d.failed||[];
+    try{const d=await api('/api/search',{op:'status',id});SRC.pulling=d.pulling;SRC.stage=d.stage||'';SRC.left=d.left||0;SRC.sites=d.sites||[];SRC.done=d.done||[];SRC.failed=d.failed||[];if(SRC.stage==='reading'&&!SRC.readT)SRC.readT=Date.now();
       const before=SRC.res.length;takeResults(d.results);
       // Not looking at the page: these jobs just show, no animation later.
       if(view!=='alerts'||document.hidden)SRC.res.forEach(r=>{if(!SRC.seen.has(r.id))SRC.seen.set(r.id,0)});if(!d.pulling&&SRC.res.length>before&&view!=='alerts')toast(`${SRC.res.length} jobs found for "${SRC.words}"`)}

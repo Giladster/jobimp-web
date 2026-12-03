@@ -194,7 +194,7 @@ async function startPull(src, s, windowDays, cap) {
   const pullDays = Math.min(windowDays, gapDays);
   const actor = await pickActor(src);
   let d;
-  try { d = await runActor(actor, s, pullDays, cap); }
+  try { d = await runActor(actor, s, pullDays, cap, src); }
   catch (e) { await health(src, actor.id, false, e.message); O.log('error', 'apify', `${site.name} pull could not start (${actor.id}): ${e.message}`); throw e; }
   const coveredFrom = doneAt && capOk && from <= want ? from : now - pullDays * 86400e3;
   await q(`insert into search_runs (key, source, actor, words, location, run_id, dataset_id, status, started_at, done_at, items, cost_usd, error, covered_from, window_days)
@@ -209,7 +209,11 @@ async function startPull(src, s, windowDays, cap) {
   return { key, started: true, status: 'running' };
 }
 
-const runActor = (actor, s, days, cap) => apify(`/acts/${actor.id}/runs?maxItems=${pullN(cap)}&maxTotalChargeUsd=${pullUsd(cap)}`, { method: 'POST', body: JSON.stringify(actor.input(s, days, pullN(cap))) });
+// Time cap per run (Gilad, 2026-12-03): the scraper stops and keeps what it found. LinkedIn gets longer, it brings most results.
+const TIME_S = { linkedin: 120, drushim: 90, alljobs: 90 };
+const runActor = (actor, s, days, cap, src) => apify(`/acts/${actor.id}/runs?maxItems=${pullN(cap)}&maxTotalChargeUsd=${pullUsd(cap)}&timeout=${TIME_S[src] || 90}`, { method: 'POST', body: JSON.stringify(actor.input(s, days, pullN(cap))) });
+// LinkedIn brings most results (Gilad): the other sites are asked for half as many.
+const siteCap = (src, cap) => (src === 'linkedin' || !cap ? cap : Math.max(5, Math.ceil(cap / 2)));
 
 // Starts all sites (one failing site does not stop the others).
 async function startPulls(s, windowDays, only, cap) {
@@ -219,7 +223,7 @@ async function startPulls(s, windowDays, only, cap) {
     if (src === 'linkedin') for (const t of orParts(s.en).slice(0, 3)) jobs.push([src, { ...s, en: t.replace(/"/g, '') }]);
     else jobs.push([src, s]);
   }
-  return Promise.all(jobs.map(([src, x]) => startPull(src, x, windowDays, cap).catch(e => ({ key: null, src, error: e.message }))));
+  return Promise.all(jobs.map(([src, x]) => startPull(src, x, windowDays, siteCap(src, cap)).catch(e => ({ key: null, src, error: e.message }))));
 }
 
 // Checks a running pull. When it is done, saves its jobs. Safe to call many times.
@@ -230,11 +234,14 @@ async function checkPull(key) {
   const site = SITES[r.source] || SITES.linkedin;
   const d = (await apify(`/actor-runs/${r.run_id}`)).data;
   const cost = d.usageTotalUsd ?? null;
+  let cut = false;
   if (['READY', 'RUNNING'].includes(d.status)) {
-    if (Date.now() - new Date(r.started_at) < 9 * 60e3) return { status: 'running', since: r.started_at };
-    await apify(`/actor-runs/${r.run_id}/abort`, { method: 'POST' }).catch(() => {});
+    // Apify stops it at the time cap; if it did not, we stop it a bit later and keep what it found.
+    if (Date.now() - new Date(r.started_at) < ((TIME_S[r.source] || 90) + 40) * 1000) return { status: 'running', since: r.started_at };
+    cut = !!(await apify(`/actor-runs/${r.run_id}/abort`, { method: 'POST' }).catch(() => null));
   }
-  if (d.status !== 'SUCCEEDED') {
+  // TIMED-OUT = our time cap hit: keep the jobs it found.
+  if (d.status !== 'SUCCEEDED' && d.status !== 'TIMED-OUT' && !cut) {
     const why = ['READY', 'RUNNING'].includes(d.status) ? 'took too long' : d.status;
     await q(`update search_runs set status='failed', done_at=now(), cost_usd=$2, error=$3 where key=$1`, [key, cost, why]);
     await health(r.source, r.actor, false, why);
@@ -253,7 +260,7 @@ async function checkPull(key) {
       const next = site.actors.find(a => !(r.tried || [r.actor]).includes(a.id));
       if (next && r.s) {
         try {
-          const nd = await runActor(next, r.s, +r.window_days || 7, r.cap);
+          const nd = await runActor(next, r.s, +r.window_days || 7, r.cap, r.source);
           await q(`update search_runs set actor=$2, run_id=$3, dataset_id=$4, status='running', started_at=now(), tried=array_append(coalesce(tried, '{}'), $2),
             runs=array_append(array_remove(coalesce(runs, '{}'), $5::text), $3::text) where key=$1`, [key, next.id, nd.data.id, nd.data.defaultDatasetId, r.run_id]);
           O.log('warn', 'apify', `${site.name}: ${r.actor} did not accept "${r.words}" (${clip(d.statusMessage, 120)}). Trying ${next.id}.`, { run: nd.data.id });
@@ -553,7 +560,7 @@ async function check(uid, words, rows, cap) {
   // The agent only orders and explains: a job whose title names the asked role is never dropped (Gilad, 2026-12-03).
   const got = new Set(ok.map(p => p.id));
   const rest = rows.filter(l => l.title_hit && !got.has(+l.id)).map(l => ({ id: +l.id, why: l.min_years != null ? `Title matches; asks ${l.min_years}+ years` : 'Title matches your search' }));
-  return [...ok, ...rest].map(p => ({ ...p, close: false })).slice(0, max);
+  return [...ok, ...rest].map(p => ({ ...p, close: false }));
 }
 
 module.exports = { embedOk, init, startPulls, checkPull, stopPull, enrich, plan, candidates, check, SITES, SITE_KEYS, WINDOWS, RESULTS, CAPS, has, isVec: () => vec, order, liUrl };

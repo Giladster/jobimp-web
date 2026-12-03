@@ -51,13 +51,13 @@ async function rank(user, s) {
   const keys = s.run_keys?.length ? s.run_keys : [s.run_key].filter(Boolean);
   const c = await S.candidates(s.filters, s.words, s.window_days, keys);
   const cap = s.filters?._cap;
-  const fresh = c.rows.length ? await S.check(user.id, s.words, c.rows, cap === undefined ? undefined : cap) : [];
-  // Best fit first over everything found so far; a job shown before is never dropped (the app decides when the screen re-sorts).
-  const prev = Array.isArray(s.results) ? s.results : [];
-  const got = new Set(fresh.map(p => +p.id));
-  const lim = cap == null ? S.RESULTS : cap || 1e9;
-  const kept = prev.filter(p => !got.has(+p.id));
-  const picks = [...fresh.slice(0, Math.max(0, lim - kept.length)), ...kept];
+  const all = c.rows.length ? await S.check(user.id, s.words, c.rows, cap === undefined ? undefined : cap) : [];
+  // Gilad: most results come from LinkedIn (about 70%), the other sites fill the rest; a short side is filled by the other.
+  const src = new Map(c.rows.map(r => [+r.id, r.src]));
+  const lim = cap == null ? S.RESULTS : cap || all.length;
+  const li = all.filter(p => src.get(+p.id) === 'linkedin'), other = all.filter(p => src.get(+p.id) !== 'linkedin');
+  const nOther = Math.min(other.length, Math.max(lim - li.length, Math.ceil(lim * 0.3)));
+  const picks = [...li.slice(0, lim - nOther), ...other.slice(0, nOther)];
   await q(`update searches set results=$2, n=$3, rank_ms=$4, filters = filters || $5 where id=$1`,
     [s.id, JSON.stringify(picks), picks.length, Date.now() - t0, JSON.stringify({ _candidates: c.rows.length, _how: c.how, _db_ms: c.ms })]);
   return picks;
@@ -86,7 +86,8 @@ module.exports = A.handle(async (req, res) => {
     const keys = pulls.filter(x => x.key).map(x => x.key), running = pulls.some(x => x.status === 'running' || x.status === 'saving');
     const { rows: [s] } = await q(`insert into searches (user_id, words, filters, run_key, run_keys, pulled, status, window_days) values ($1,$2,$3,$4,$5,$6,$7,$8) returning *`,
       [user.id, words, JSON.stringify({ ...p, _window: windowDays, _cap: cap }), keys[0] || null, keys, pulls.some(x => x.started), running ? 'pulling' : 'done', windowDays]);
-    const picks = await rank(user, s);
+    // While sites are still running, rank once at the end (the app shows the list once, already sorted).
+    const picks = running ? [] : await rank(user, s);
     const ms = Date.now() - t0;
     await q(`update searches set ms=$2 where id=$1`, [s.id, ms]);
     return res.status(200).json({ id: +s.id, plan: p, pulling: s.status === 'pulling', note, results: await results(user, picks) });
@@ -103,7 +104,7 @@ module.exports = A.handle(async (req, res) => {
     const waiting = [...new Set(sts.filter(x => x.status === 'running' || x.status === 'saving').map(name))];
     const finished = sts.filter(x => x.status === 'done' || x.status === 'stopped').length;
     const failed = [...new Set(sts.filter(x => x.status === 'failed' || x.status === 'error').map(name))];
-    // Results show as soon as one site is in: read and embed its new jobs (a part per request), then rank again.
+    // Each finished site: read and embed its new jobs (a part per request). The list is ranked once, when all sites are in.
     let left = 0;
     if (finished) {
       // A failing AI or vector service must not hide the jobs: log it and show them by title.
@@ -111,16 +112,13 @@ module.exports = A.handle(async (req, res) => {
       if (hasKey()) left = (await q(`select count(*)::int n from listings where enriched_at is null or (not embedded and $1)`, [S.isVec() && S.has('VOYAGE_API_KEY') && S.embedOk()])).rows[0].n;
     }
     let picks = s.results;
-    if (finished > (s.ranked_n || 0) && !left) {
-      picks = await rank(user, s);
-      await q(`update searches set ranked_n=$2 where id=$1`, [s.id, finished]);
-    }
     if (!waiting.length && !left) {
-      if (finished <= (s.ranked_n || 0) && !finished) picks = await rank(user, s);
-      await q(`update searches set status='done' where id=$1`, [s.id]);
+      picks = await rank(user, s);
+      await q(`update searches set status='done', ranked_n=$2 where id=$1`, [s.id, finished]);
       return res.status(200).json({ id: +s.id, pulling: false, failed, stopped: b.op === 'stop', results: await results(user, picks) });
     }
-    return res.status(200).json({ id: +s.id, pulling: true, stage: waiting.length ? 'sites' : 'reading', sites: waiting, left, failed, results: await results(user, picks) });
+    const done = [...new Set(sts.filter(x => x.status === 'done' || x.status === 'stopped').map(name))].filter(n => !waiting.includes(n));
+    return res.status(200).json({ id: +s.id, pulling: true, stage: waiting.length ? 'sites' : 'reading', sites: waiting, done, left, failed, results: [] });
   }
 
   if (b.op === 'open' || b.op === 'applied' || b.op === 'not_applied') {
