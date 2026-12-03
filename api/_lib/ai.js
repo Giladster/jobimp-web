@@ -3,7 +3,7 @@
 const { z } = require('zod');
 const O = require('./obs');
 
-const MODEL = 'claude-opus-5-5';
+const MODEL = 'claude-sonnet-5-5';
 const KINDS = ['applied', 'invited', 'scheduled', 'assignment', 'rejected', 'offer', 'update', 'submitted', 'followup', 'replied', 'none'];
 const STEPS = ['applied', 'hr', 'test', 'present', 'manager', 'references', 'offer', 'none'];
 
