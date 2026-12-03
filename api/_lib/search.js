@@ -426,8 +426,9 @@ Job 1 (when given <user_search>): turn the user's words (English or Hebrew) into
 - meaning: one English sentence with everything else the user cares about (background, skills, industry, company type), e.g. "jobs that give an advantage to a customer success background". "" if nothing else.
 
 Job 2 (when given <user_search> and <jobs>): the job sites already searched by the role title, and their results are mostly right. Your job is to order them and drop only clear misses.
+- Never drop a job whose title names the asked role, even if it lacks the user's other wishes: put it lower instead.
 - Keep jobs whose title is the asked role, or a related role in the same line of work. Example for "GTM Engineer": keep GTM Engineer, GTM AI Engineer, GTM Lead, RevOps / GTM Engineer, Solutions Engineer, Sales Engineer, Marketing Automation, GTM Specialist.
-- Drop jobs from a different line of work, even if the post mentions the words (e.g. a Product Manager or a Data Scientist for a "GTM Engineer" search). Also drop jobs that clearly ask for more years than the user has.
+- Drop jobs from a different line of work, even if the post mentions the words (e.g. a Product Manager or a Data Scientist for a "GTM Engineer" search). Also drop jobs that clearly ask for more years than the user said they have.
 - Order: titles that name the asked role first, then related titles. Inside each, use the post content and the user's other wishes (e.g. "software development is an advantage").
 - Set close=false for every kept job.
 For each kept job write why: a short plain reason (max 12 words) that names the matching fact, e.g. "Asks 1-2 years; customer success is an advantage".`;
@@ -512,14 +513,16 @@ async function candidates(p, words, windowDays, keys) {
     where.push(`(l.posted is null or l.posted >= current_date - ${add(Math.max(1, Math.ceil(days)))}::int)`);
     return { where, args, add };
   };
-  let rows = [], how = 'site';
+  let rows = [], how = 'site', busy = false;
   if (keys?.length) {
-    const { rows: rs } = await q(`select key, runs from search_runs where key = any($1::text[])`, [keys]);
+    const { rows: rs } = await q(`select key, runs, status from search_runs where key = any($1::text[])`, [keys]);
+    busy = rs.some(r => r.status === 'running' || r.status === 'saving');
     const runs = rs.flatMap(r => r.runs || []), oldKeys = rs.filter(r => !r.runs?.length).map(r => r.key);
     const { where, args, add } = facts();
     ({ rows } = await q(`select l.* from listings l where (l.id in (select listing_id from listing_runs where run_id = any(${add(runs)}::text[])) or l.last_key = any(${add(oldKeys)}::text[])) and ${where.join(' and ')} order by l.posted desc nulls last limit 300`, args));
   }
-  if (!rows.length) {
+  // Saved jobs only when no site sent anything and none is still running (Gilad: no old jobs that vanish later).
+  if (!rows.length && !busy) {
     how = 'saved';
     const { where, args, add } = facts();
     const titles = (p.title_words?.length ? p.title_words : [p.linkedin_keywords]).map(t => String(t || '').toLowerCase().trim()).filter(Boolean);
@@ -547,7 +550,10 @@ async function check(uid, words, rows, cap) {
   const out = await agentCall(uid, `${words}  (checking ${top.length} jobs)`, `<user_search>${clip(words, 500)}</user_search>\n<jobs>\n${list}\n</jobs>\nDo job 2.`, Pick, { step: 'check', jobs: top.length });
   const ids = new Set(top.map(l => +l.id));
   const ok = out.picks.filter(p => ids.has(p.id)).map(p => ({ ...p, why: String(p.why || '').replace(/^close:\s*/i, '') }));
-  return ok.map(p => ({ ...p, close: false })).slice(0, max);
+  // The agent only orders and explains: a job whose title names the asked role is never dropped (Gilad, 2026-12-03).
+  const got = new Set(ok.map(p => p.id));
+  const rest = rows.filter(l => l.title_hit && !got.has(+l.id)).map(l => ({ id: +l.id, why: l.min_years != null ? `Title matches; asks ${l.min_years}+ years` : 'Title matches your search' }));
+  return [...ok, ...rest].map(p => ({ ...p, close: false })).slice(0, max);
 }
 
 module.exports = { embedOk, init, startPulls, checkPull, stopPull, enrich, plan, candidates, check, SITES, SITE_KEYS, WINDOWS, RESULTS, CAPS, has, isVec: () => vec, order, liUrl };
