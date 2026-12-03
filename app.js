@@ -97,7 +97,7 @@ function renderAlerts(){
   $('#page').innerHTML=h;
 }
 /* search (real accounts): the search agent + LinkedIn jobs */
-const SRC={win:(()=>{try{return localStorage.getItem('jobimp-swin')||'week'}catch{return'week'}})(),cap:(()=>{try{return localStorage.getItem('jobimp-scap')||'20'}catch{return'20'}})(),seen:new Map(),srcF:'All',sites:[],words:'',id:null,res:[],shown:15,pulling:false,stage:'',left:0,plan:null,note:'',busy:false,recent:null,saved:null,allowed:false,tip:null,ask:null,failed:false};
+const SRC={win:(()=>{try{return localStorage.getItem('jobimp-swin')||'week'}catch{return'week'}})(),cap:(()=>{try{return localStorage.getItem('jobimp-scap')||'20'}catch{return'20'}})(),seen:new Map(),srcF:'All',sites:[],words:'',id:null,res:[],next:null,shown:15,pulling:false,stage:'',left:0,plan:null,note:'',busy:false,recent:null,saved:null,allowed:false,tip:null,ask:null,failed:false};
 const ymd=d=>d?String(d).slice(0,10):'';
 function postedAgo(d){if(!d)return'';const n=daysBetween(ymd(d),localIso(TODAY));return n<=0?'Today':n===1?'Yesterday':n+'d ago'}
 function planChips(p){if(!p)return'';const c=[...String(p.linkedin_keywords||'').split(/\s+OR\s+/i),p.city||'Israel',p.max_years!=null?`Up to ${p.max_years} yrs`:'',p.remote_only?'Remote':'',p.posted_days?`Last ${p.posted_days} days`:''].filter(Boolean);
@@ -118,7 +118,7 @@ function srow(r){
   </div>${r.reqs?.length?`<ul class="sreq">${r.reqs.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}</div>`;
 }
 function renderSearch(){
-  const busyTxt=SRC.busy?'The search agent is reading your words…':SRC.pulling?(SRC.stopping?'Stopping… keeping the jobs found so far.':SRC.stage==='reading'?`Reading the new jobs… ${SRC.left?SRC.left+' left':''}`:`Still searching ${SRC.sites?.length?SRC.sites.join(', '):'job sites'}… ${SRC.res.length?'new jobs join the list as they arrive.':'this takes 1 to 3 minutes. You can leave this page.'}`):'';
+  const busyTxt=SRC.busy?'The search agent is reading your words…':SRC.pulling?(SRC.stopping?'Stopping… keeping the jobs found so far.':SRC.stage==='reading'?`Reading the new jobs… ${SRC.left?SRC.left+' left':''}`:`Still searching ${SRC.sites?.length?SRC.sites.join(', '):'job sites'}… ${SRC.res.length?'we'll tell you when new jobs come in.':'this takes 1 to 3 minutes. You can leave this page.'}`):'';
   const all=SRC.res,inF=r=>SRC.srcF==='All'||r.srcName===SRC.srcF||(r.also||[]).some(a=>a.name===SRC.srcF);
   const filt=all.filter(inF).filter(r=>!r.close),near=all.filter(inF).filter(r=>r.close),list=filt.slice(0,SRC.shown);
   const SNAMES=['All','LinkedIn','Drushim','AllJobs'];
@@ -129,6 +129,7 @@ function renderSearch(){
   ${SRC.recent?.length&&!SRC.id?`<div class="srec">${SRC.recent.slice(0,6).map(r=>`<button class="chip" data-srec="${esc(r.words)}">${esc(r.words.length>40?r.words.slice(0,40)+'…':r.words)}</button>`).join('')}</div>`:''}
   ${planChips(SRC.plan)}
   ${busyTxt?`<div class="sbusy"><span class="sspin"></span><span>${busyTxt}</span>${SRC.pulling&&!SRC.stopping&&SRC.stage!=='reading'?`<button class="link sm sstop" data-sstop>Stop</button>`:''}</div>`:''}
+  ${SRC.next?(()=>{const n=newCount();return `<button class="snew" data-snew>${n?`${n} new job${n>1?'s':''} found`:'Better order ready'}${!SRC.pulling?' · search done':''} · <b>Show</b></button>`})():''}
   ${SRC.note?`<div class="note">${esc(SRC.note)}</div>`:''}${SRC.failed?.length?`<div class="note">${esc(SRC.failed.join(' and '))} did not answer this time. Showing saved jobs.</div>`:''}`;
   if(SRC.id){
     if(all.length)h+=`<div class="tabsline">${SNAMES.map(n=>`<button class="${n===SRC.srcF?'on':''}" data-ssrc="${n}">${n}<span class="n">${n==='All'?all.filter(r=>!r.close).length:all.filter(r=>!r.close&&(r.srcName===n||(r.also||[]).some(a=>a.name===n))).length}</span></button>`).join('')}</div>`;
@@ -153,19 +154,28 @@ function renderSearch(){
 }
 async function runSearch(words){
   words=String(words||'').trim();if(words.length<2){toast('Type what job you are looking for.');return}
-  SRC.words=words;SRC.draft=null;SRC.busy=true;SRC.res=[];SRC.id=null;SRC.plan=null;SRC.note='';SRC.failed=[];SRC.shown=15;SRC.pulling=false;SRC.stopping=false;SRC.srcF='All';SRC.sites=[];SRC.seen=new Map();SRC.near=false;renderSearch();
+  SRC.words=words;SRC.draft=null;SRC.busy=true;SRC.res=[];SRC.next=null;SRC.id=null;SRC.plan=null;SRC.note='';SRC.failed=[];SRC.shown=15;SRC.pulling=false;SRC.stopping=false;SRC.srcF='All';SRC.sites=[];SRC.seen=new Map();SRC.near=false;renderSearch();
   try{const d=await api('/api/search',{op:'search',words,window:SRC.win,cap:SRC.cap});SRC.id=d.id;SRC.plan=d.plan;SRC.res=d.results||[];SRC.pulling=d.pulling;SRC.note=d.note||'';SRC.recent=null;
     if(SRC.pulling)pollSearch(d.id)}
   catch(x){toast(x.message||'Search did not work.')}
   SRC.busy=false;if(view==='alerts')renderSearch();
 }
+// The list on screen never re-sorts by itself (Gilad): new jobs wait behind a "N new jobs · Show" bar; tapping it shows the full list, best fit first.
+// Jobs already on screen get their details refreshed in place. Empty screen, or the user is not looking: just show the new list.
+function takeResults(list){
+  if(!list)return;
+  if(!SRC.res.length||view!=='alerts'||document.hidden){SRC.res=list;SRC.next=null;return}
+  const by=new Map(list.map(r=>[r.id,r]));SRC.res=SRC.res.map(r=>by.get(r.id)||r);
+  const have=new Set(SRC.res.map(r=>r.id));SRC.next=list.some(r=>!have.has(r.id))||list.map(r=>r.id).join()!==SRC.res.map(r=>r.id).join()?list:null;
+}
+function newCount(){if(!SRC.next)return 0;const have=new Set(SRC.res.map(r=>r.id));return SRC.next.filter(r=>!have.has(r.id)).length}
 async function pollSearch(id){
   const t0=Date.now();
   while(SRC.id===id&&SRC.pulling&&Date.now()-t0<8*60e3){
     await new Promise(r=>setTimeout(r,SRC.stage==='reading'?1500:5000));
     if(SRC.id!==id)return;
     try{const d=await api('/api/search',{op:'status',id});SRC.pulling=d.pulling;SRC.stage=d.stage||'';SRC.left=d.left||0;SRC.sites=d.sites||[];SRC.failed=d.failed||[];
-      const before=SRC.res.length;SRC.res=d.results||SRC.res;
+      const before=SRC.res.length;takeResults(d.results);
       // Not looking at the page: these jobs just show, no animation later.
       if(view!=='alerts'||document.hidden)SRC.res.forEach(r=>{if(!SRC.seen.has(r.id))SRC.seen.set(r.id,0)});if(!d.pulling&&SRC.res.length>before&&view!=='alerts')toast(`${SRC.res.length} jobs found for "${SRC.words}"`)}
     catch{SRC.stage=''}
@@ -193,9 +203,10 @@ $('#page').addEventListener('click',e=>{
   if(x=t('[data-sno]')){api('/api/search',{op:'not_applied',id:+x.dataset.sno}).catch(()=>{});SRC.ask=null;renderSearch();return}
   if(x=t('[data-stip]')){const id=+x.dataset.stip;SRC.tip=SRC.tip===id?null:id;renderSearch();return}
   if(t('[data-snear]')){SRC.near=!SRC.near;renderSearch();return}
+  if(t('[data-snew]')){if(SRC.next){SRC.res=SRC.next;SRC.next=null;SRC.shown=Math.max(SRC.shown,15)}window.scrollTo({top:0,behavior:'smooth'});renderSearch();return}
   if(t('[data-smore]')){SRC.shown+=15;renderSearch();return}
   if(t('[data-sstop]')){SRC.stopping=true;renderSearch();const id=SRC.id;
-    api('/api/search',{op:'stop',id}).then(d=>{if(SRC.id!==id)return;SRC.res=d.results||SRC.res;SRC.pulling=d.pulling;SRC.stage=d.stage||'';SRC.left=d.left||0;if(!d.pulling)SRC.stopping=false;if(view==='alerts')renderSearch()}).catch(x=>{SRC.stopping=false;toast(x.message||'Could not stop.')});return}
+    api('/api/search',{op:'stop',id}).then(d=>{if(SRC.id!==id)return;takeResults(d.results);SRC.pulling=d.pulling;SRC.stage=d.stage||'';SRC.left=d.left||0;if(!d.pulling)SRC.stopping=false;if(view==='alerts')renderSearch()}).catch(x=>{SRC.stopping=false;toast(x.message||'Could not stop.')});return}
   if(x=t('[data-scap]')){SRC.cap=x.dataset.scap;try{localStorage.setItem('jobimp-scap',SRC.cap)}catch{};renderSearch();return}
   if(x=t('[data-swin]')){SRC.win=x.dataset.swin;try{localStorage.setItem('jobimp-swin',SRC.win)}catch{};renderSearch();return}
   if(x=t('[data-ssrc]')){SRC.srcF=x.dataset.ssrc;SRC.shown=15;renderSearch();return}

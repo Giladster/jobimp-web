@@ -52,11 +52,12 @@ async function rank(user, s) {
   const c = await S.candidates(s.filters, s.words, s.window_days, keys);
   const cap = s.filters?._cap;
   const fresh = c.rows.length ? await S.check(user.id, s.words, c.rows, cap === undefined ? undefined : cap) : [];
-  // Jobs already on screen stay where they are; new ones are added after them (Gilad: results must not jump or vanish).
+  // Best fit first over everything found so far; a job shown before is never dropped (the app decides when the screen re-sorts).
   const prev = Array.isArray(s.results) ? s.results : [];
-  const had = new Set(prev.map(p => +p.id));
+  const got = new Set(fresh.map(p => +p.id));
   const lim = cap == null ? S.RESULTS : cap || 1e9;
-  const picks = [...prev, ...fresh.filter(p => !had.has(+p.id))].slice(0, Math.max(prev.length, lim));
+  const kept = prev.filter(p => !got.has(+p.id));
+  const picks = [...fresh.slice(0, Math.max(0, lim - kept.length)), ...kept];
   await q(`update searches set results=$2, n=$3, rank_ms=$4, filters = filters || $5 where id=$1`,
     [s.id, JSON.stringify(picks), picks.length, Date.now() - t0, JSON.stringify({ _candidates: c.rows.length, _how: c.how, _db_ms: c.ms })]);
   return picks;
