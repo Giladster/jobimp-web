@@ -8,7 +8,7 @@ const O = require('./_lib/obs');
 
 const go = (res, to) => { res.statusCode = 302; res.setHeader('Location', to); res.end(); };
 // Only our own admin sites (Vercel team gilad19, or Google Cloud Run project jobimp) may receive the pass.
-const OK_BACK = /^https:\/\/jobimp-admin(-[a-z0-9-]+)?-gilad19\.vercel\.app$|^https:\/\/jobimp-admin\.vercel\.app$|^https:\/\/jobimp-admin(-dev)?-680726639952\.us-east4\.run\.app$/;
+const OK_BACK = /^https:\/\/jobimp-admin(-[a-z0-9-]+)?-gilad19\.vercel\.app$|^https:\/\/jobimp-admin\.vercel\.app$|^https:\/\/jobimp-admin(-dev|-main)?-680726639952\.us-east4\.run\.app$/;
 
 module.exports = A.handle(async (req, res) => {
   const back = String(req.query?.back || '');
