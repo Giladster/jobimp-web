@@ -871,7 +871,9 @@ function weekEvents(){
   jobs.forEach(j=>{const at=parseNext(j.nextRaw);if(!at||at<TODAY||at>=end||j.status==='closed')return;
     const t=(j.tl0||j.tl).find(x=>/\(coming up\)/.test(x[1]));const s=t&&stepOf(t);
     out.push({j,at,what:s&&STEPL[s]&&s!=='applied'?STEPL[s]+(s==='test'||s==='present'?'':' interview'):'Interview'})});
-  return out.sort((a,b)=>a.at-b.at);
+  // The same company at the same minute is one interview (two copies of a job must never show twice).
+  const seen=new Set();
+  return out.sort((a,b)=>a.at-b.at).filter(e=>{const k=e.j.co.toLowerCase().replace(/[^a-z0-9֐-׿]/g,'')+'|'+(+e.at);if(seen.has(k))return false;seen.add(k);return true});
 }
 function nextAfterWeek(){
   const end=new Date(TODAY.getTime()+7*DAY);let best=null;

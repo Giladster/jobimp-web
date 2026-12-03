@@ -111,6 +111,9 @@ create table if not exists job_threads (
 alter table users add column if not exists last_seen timestamptz;
 alter table users add column if not exists disabled boolean not null default false;
 alter table users add column if not exists admin_note text;
+-- One Gmail/Calendar catch-up per user at a time (two at once made duplicate jobs)
+alter table users add column if not exists sync_lock timestamptz;
+alter table users add column if not exists sync_again boolean not null default false;
 create table if not exists user_days (user_id text not null, day date not null, primary key (user_id, day));
 create table if not exists ai_calls (
   id bigserial primary key, at timestamptz not null default now(), user_id text, agent text not null, model text,

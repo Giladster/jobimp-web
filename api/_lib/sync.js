@@ -65,6 +65,13 @@ async function applyEvent(user, ev, jobs) {
   const mine = ev.sent || SENT_KINDS.includes(ev.kind);
   if (!j) {
     if (ev.kind === 'none' || ev.kind === 'update' || (mine && ev.kind !== 'applied')) return null;
+    // Look again in the database: another read may have added this company since our list was loaded.
+    const now2 = (await q('select * from jobs where user_id=$1', [user.id])).rows;
+    j = findJob(now2, ev.company, ev.role);
+    if (j) { const k = jobs.findIndex(x => x.id === j.id); if (k >= 0) jobs[k] = j; else jobs.push(j); }
+  }
+  if (j && j.removed) return null;
+  if (!j) {
     const { rows } = await q(`insert into jobs (user_id, co, role, src, status, applied, first_reply, tl) values ($1,$2,$3,'Email',$4,$5,$6,'[]') returning *`,
       [user.id, ev.company.slice(0, 80), (ev.role || '').slice(0, 120) || 'Role not named', STATUS_OF[ev.kind], ev.kind === 'applied' ? day : null, ev.kind === 'applied' ? null : day]);
     j = rows[0]; jobs.push(j);
@@ -300,6 +307,10 @@ async function processEvents(user, events) {
 /* ---------- first import, step by step (called again and again by the app until done) ---------- */
 async function importStep(user) {
   if (!hasKey()) return { done: false, waiting: 'ai', read: 0, updates: 0 };
+  if (!(await takeLock(user))) { const st = user.import_state || {}; return { done: false, busy: true, phase: st.phase || 'gmail', read: st.n || 0, updates: st.jobs || 0 }; }
+  try { return await importStepLocked(await freshUser(user)); } finally { await dropLock(user); }
+}
+async function importStepLocked(user) {
   const st = user.import_state || { phase: 'gmail', n: 0, jobs: 0 };
   const from = user.synced_from ? new Date(user.synced_from) : new Date(Date.now() - 180 * 864e5);
   if (!user.gmail_history) {
@@ -334,7 +345,29 @@ async function importStep(user) {
 }
 
 /* ---------- catch up: new mail since the last history id, calendar changes since last check ---------- */
+// Only one catch-up per user at a time. Two at once (say a Gmail push and a Calendar push) each loaded the job list
+// before the other saved, and both added the same company as a new job. A catch-up that finds the lock taken
+// leaves a note (sync_again) so the running one reads once more before it lets go.
+const LOCK_MIN = 5;
+async function takeLock(user) {
+  const { rowCount } = await q(`update users set sync_lock=now(), sync_again=false where id=$1 and (sync_lock is null or sync_lock < now() - interval '${LOCK_MIN} minutes')`, [user.id]);
+  return rowCount > 0;
+}
+async function dropLock(user) { await q('update users set sync_lock=null where id=$1', [user.id]); }
+async function freshUser(user) { return (await q('select * from users where id=$1', [user.id])).rows[0] || user; }
 async function catchUp(user, historyHint) {
+  if (!(await takeLock(user))) { await q('update users set sync_again=true where id=$1', [user.id]); return 0; }
+  let n = 0;
+  try {
+    for (let k = 0; k < 3; k++) {
+      n += await catchUpOnce(await freshUser(user), historyHint);
+      const { rowCount } = await q('update users set sync_again=false where id=$1 and sync_again', [user.id]);
+      if (!rowCount) break;
+    }
+  } finally { await dropLock(user); }
+  return n;
+}
+async function catchUpOnce(user, historyHint) {
   // No AI key yet: read nothing. Gmail keeps the place, so mail from now on is read once the key is set.
   if (!hasKey()) return 0;
   let n = 0;
