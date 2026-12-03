@@ -518,7 +518,13 @@ a.acc{text-decoration:none;color:inherit}
 /* add job, step counts, step line */
 .addj{display:flex;align-items:center;gap:6px;height:32px;padding:0 13px;border-radius:16px;border:1px solid var(--line);font-size:14px;color:var(--ink)}
 .addj:hover{background:var(--surface)}.addj svg.i{width:14px;height:14px;stroke-width:2}
-.bby{display:inline-flex;margin:-8px 0 16px}
+.jph{margin-bottom:10px}
+.vctl{display:flex;flex-direction:column;align-items:flex-end;gap:8px;margin:0 0 18px}
+.vrow{display:flex;align-items:center;gap:10px}
+.vlab{font-size:12.4px;color:var(--faint);letter-spacing:.02em;width:64px;text-align:right}
+.vrow .seg button{min-width:72px;justify-content:center}
+.vstar{width:24px;height:24px;border:0;background:none;color:var(--faint);font-size:15px;line-height:1;border-radius:6px;padding:0}
+.vstar:hover{color:var(--ink);background:var(--surface)}.vstar.on{color:#f2c94c}.vstar.sp{visibility:hidden}
 .kc .ft .acc{color:var(--accent)}
 .scount{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-bottom:14px}
 .scount button{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:12px 14px;border-radius:12px;background:var(--surface);border:1px solid transparent;text-align:left;transition:background .15s,border-color .15s}

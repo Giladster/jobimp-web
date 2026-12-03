@@ -22,7 +22,7 @@ const DEMO_RECS=[{id:'r1',co:'Monday.com',label:'1st round with Noa',date:'Nov 1
 let STEPS_LEFT=0,jobs=[],alerts=[],recordings=[],REAL=false,REPLY={},ME='',GOOGLE={},VER='',SETTINGS={closeDays:16};
 const DEMO_REPLY={Wix:[4,6,8],Riskified:[3,5,7],'Monday.com':[2,4,6],Playtika:[8,12,16],Gong:[5,9,13],Lemonade:[3,6,9],Fiverr:[3,5,8],Similarweb:[3,5,7]};
 let tlMode='Timeline';
-let view='today',jobsMode='list',jobTab='applied',srcTab='All',curJob=null,scope='main',recMode=0;
+let view='today',jobsMode='board',jobTab='applied',srcTab='All',curJob=null,scope='main',recMode=0;
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const av=(co,c='')=>`<div class="av ${c}">${esc(co[0])}</div>`;
@@ -250,9 +250,12 @@ const IC_BOARD='<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4
 let boardBy='status',stepFilter=null;
 const IC_PLUS='<path d="M12 5v14M5 12h14"/>';
 function renderJobs(){
-  let h=`<div class="ph"><h1>My jobs</h1><button class="addj" data-addjob>${I(IC_PLUS)}Add job</button><div class="seg"><button class="${jobsMode==='list'?'on':''}" data-mode="list">${I(IC_LIST)}List</button><button class="${jobsMode==='board'?'on':''}" data-mode="board">${I(IC_BOARD)}Board</button></div></div>`;
+  // Controls on the right: "Show as" List | Board (☆ = your default), and on the board "Group by" Status | Step.
+  const def=jobsDefault(),star=m=>`<button class="vstar${def===m?' on':''}" data-vdef="${m}" title="${def===m?'Your default view':'Make '+(m==='list'?'List':'Board')+' my default view'}" aria-label="${def===m?'Your default view':'Make this my default view'}">${def===m?'★':'☆'}</button>`;
+  let h=`<div class="ph jph"><h1>My jobs</h1><button class="addj" data-addjob>${I(IC_PLUS)}Add job</button></div>
+  <div class="vctl"><div class="vrow"><span class="vlab">Show as</span><div class="seg sm"><button class="${jobsMode==='list'?'on':''}" data-mode="list">${I(IC_LIST)}List</button><button class="${jobsMode==='board'?'on':''}" data-mode="board">${I(IC_BOARD)}Board</button></div>${star(jobsMode)}</div>
+  ${jobsMode==='board'?`<div class="vrow"><span class="vlab">Group by</span><div class="seg sm">${[['status','Status'],['step','Step']].map(([k,l])=>`<button class="${boardBy===k?'on':''}" data-bby="${k}">${l}</button>`).join('')}</div><span class="vstar sp"></span></div>`:''}</div>`;
   if(jobsMode==='board'){
-    h+=`<div class="seg sm bby">${[['status','By status'],['step','By step']].map(([k,l])=>`<button class="${boardBy===k?'on':''}" data-bby="${k}">${l}</button>`).join('')}</div>`;
     if(boardBy==='step'){
       const act=jobs.filter(j=>j.status==='interview'||j.status==='offer');
       h+=`<div class="cols">${BSTEPS.map(s=>{const js=act.filter(j=>(curStep(j)||'hr')===s);return`<div class="col" data-drop="step:${s}"><h4>${STEPL[s]}<span class="c">${js.length}</span></h4>
@@ -282,6 +285,7 @@ function renderJobs(){
 $('#page').addEventListener('click',e=>{
   if(view!=='jobs')return;
   const m=e.target.closest('[data-mode]');if(m){jobsMode=m.dataset.mode;render(true);return}
+  const vd=e.target.closest('[data-vdef]');if(vd){store.set('jobimp-jobs-view',vd.dataset.vdef);toast(`${vd.dataset.vdef==='list'?'List':'Board'} is now your default view`);renderJobs();return}
   if(e.target.closest('[data-addjob]')){addJobForm();return}
   const bb=e.target.closest('[data-bby]');if(bb){boardBy=bb.dataset.bby;renderJobs();return}
   const sf=e.target.closest('[data-sf]');if(sf){stepFilter=stepFilter===sf.dataset.sf?null:sf.dataset.sf;renderJobs();return}
@@ -998,7 +1002,8 @@ function renderStatsReal(){
 }
 
 /* login */
-function startApp(){
+const jobsDefault=()=>store.get('jobimp-jobs-view')==='list'?'list':'board';
+function startApp(){jobsMode=jobsDefault();
   $('#login').hidden=true;$('#foundLbl').textContent=REAL?'Search':'Found';$('#meName').textContent=REAL?ME:'Demo account';$('#meAv').textContent=(REAL?ME:'D')[0]||'G';renderGoogle();
   view='today';curJob=null;for(const k in threads)delete threads[k];
   setScope('main');show('today');
