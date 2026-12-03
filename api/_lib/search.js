@@ -433,7 +433,7 @@ Job 2 (when given <user_search> and <jobs>): the job sites already searched by t
 - Set close=false for every kept job.
 For each kept job write why: a short plain reason (max 12 words) that names the matching fact, e.g. "Asks 1-2 years; customer success is an advantage".`;
 const SEARCH_DEF = { name: 'Search agent', job: 'Turns the user\'s search words into filters and a meaning search, then checks the top jobs one by one and explains why each fits.',
-  kind: 'AI task (plan + check)', tools: [], prompt: SEARCH_PROMPT, model: 'claude-opus-5-5', effort: 'low', max_tokens: 6000 };
+  kind: 'AI task (plan + check)', tools: [], prompt: SEARCH_PROMPT, model: 'claude-sonnet-5-5', effort: 'low', max_tokens: 6000 };
 
 async function agentCall(uid, label, content, schema, meta) {
   const cfg = await O.agentConfig('search_agent', SEARCH_DEF, uid);
