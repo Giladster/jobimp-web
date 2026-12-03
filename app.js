@@ -460,10 +460,7 @@ function renderJob(){
   <div class="grid2" style="margin-top:26px">
     <div>${j.days!=null&&j.status!=='saved'?`<div class="count"><b>${j.days}</b>days since you applied</div><div style="margin-top:8px">${track(j,false)}${axis}</div>`:j.since?`<div class="count">In touch since ${esc(j.since)}. Apply date not in your email.</div>`:`<div class="count">Not applied yet. Apply early: replies drop after day 2.</div>`}
       ${j.link?`<a class="link jlink" href="${esc(j.link)}" target="_blank" rel="noopener">Job post ↗</a>`:''}
-      <button class="pbtn sm actt" data-act aria-expanded="${actOpen}">${actOpen?'Hide all activity':`Show all activity (${j.tl.length})`}</button>
-      <div class="coll${actOpen?' open':''}" id="actColl"><div>
-      <div class="tlh"><div class="lbl">All activity</div><div class="seg sm">${['Timeline','List'].map(m=>`<button class="${tlMode===m?'on':''}" data-tlm="${m}">${m}</button>`).join('')}</div></div>
-      ${tlMode==='List'?`<div class="list tl">${j.tl.map((t,k)=>`<div class="row${stepTap(t[1],t[2])?' tap':''}"${stepTap(t[1],t[2])?` data-step="${k}" role="button" tabindex="0"`:''}><span class="d">${t[0]}</span><span class="x">${esc(t[1])}${t[2]?.f?`<span class="clip">${I(IC_CLIP)}</span>`:''}</span></div>`).join('')}</div>`:visualTimeline(j)}</div></div></div>
+      ${activityBox(j)}</div>
     <div><button class="nudge" data-cmd="${esc(jobChips(j)[0])}"><span class="spark">${I(SPARK)}</span><div class="txt">${n}<div class="more">${esc(jobChips(j)[0])} →</div></div></button>
       <div class="lbl">Actions</div><div class="list">
       <button class="row" data-recfor="${esc(j.co)}"><span class="txt t1" style="font-weight:400">Record an interview</span><span class="chev">›</span></button>
@@ -481,7 +478,7 @@ $('#page').addEventListener('click',e=>{
   const eg=e.target.closest('[data-edgrp]');if(eg){editGroup(curJob,+eg.dataset.edgrp);return}
   if(e.target.closest('[data-addstep]')){addStep(curJob);return}
   const es=e.target.closest('[data-edstep]');if(es){editStep(curJob,+es.dataset.edstep);return}
-  if(e.target.closest('[data-act]')){actOpen=!actOpen;const b=e.target.closest('[data-act]');b.setAttribute('aria-expanded',actOpen);b.textContent=actOpen?'Hide all activity':`Show all activity (${curJob.tl.length})`;$('#actColl').classList.toggle('open',actOpen);return}
+  if(e.target.closest('[data-act]')){actOpen=!actOpen;renderJob();return}
   const tm=e.target.closest('[data-tlm]');if(tm){tlMode=tm.dataset.tlm;renderJob();return}
   const s=e.target.closest('[data-st]');if(s){setStatus(curJob,s.dataset.st);toast(`Moved to ${SL[s.dataset.st]}`);render();renderABar()}
 });
@@ -1117,14 +1114,26 @@ function tlDate(label){
   if(d-t0>120*864e5)d=new Date(t0.getFullYear()-1,MON[m[1]],+m[2]);
   return d;
 }
-function visualTimeline(j){
+// All activity, newest on top. Closed, it shows just the newest item; "Show all activity" opens the rest.
+function activityBox(j){
+  const n=j.tl.length;if(!n)return '';
+  const lim=actOpen?0:1;
+  const rows=actItems(j).slice(0,lim||undefined);
+  const body=tlMode==='List'?`<div class="list tl">${rows.map(({t,k})=>`<div class="row${stepTap(t[1],t[2])?' tap':''}"${stepTap(t[1],t[2])?` data-step="${k}" role="button" tabindex="0"`:''}><span class="d">${t[0]}</span><span class="x">${esc(t[1])}${t[2]?.f?`<span class="clip">${I(IC_CLIP)}</span>`:''}</span></div>`).join('')}</div>`:visualTimeline(j,lim);
+  return `<div class="tlh actv"><div class="lbl">${actOpen?'All activity':'Latest activity'}</div>${actOpen?`<div class="seg sm">${['Timeline','List'].map(m=>`<button class="${tlMode===m?'on':''}" data-tlm="${m}">${m}</button>`).join('')}</div>`:''}</div>
+    ${body}${n>1?`<button class="pbtn sm actt" data-act aria-expanded="${actOpen}">${actOpen?'Hide all activity':`Show all activity (${n})`}</button>`:''}`;
+}
+const actItems=j=>j.tl.map((t,k)=>({t,k,d:tlDate(t[0])||0})).sort((a,b)=>b.d-a.d||a.k-b.k);
+function visualTimeline(j,lim){
   const t0=new Date(new Date().toDateString());
-  let ev=j.tl.map((t,k)=>({d:tlDate(t[0]),label:t[0],x:t[1],k,m:t[2]})).filter(e=>e.d).sort((a,b)=>a.d-b.d);
+  let ev=actItems(j).filter(e=>e.d).map(({t,k,d})=>({d,label:t[0],x:t[1],k,m:t[2]}));
   if(!ev.length)return '<div class="empty">No dates yet.</div>';
-  const items=[];let todayIn=false;
-  ev.forEach(e=>{if(!todayIn&&e.d>t0){items.push({today:true,d:t0});todayIn=true}items.push(e)});
+  if(lim)ev=ev.slice(0,lim);
+  // Newest first: future steps, then "Today", then the past.
+  const items=[];let todayIn=!!lim;
+  ev.forEach(e=>{if(!todayIn&&e.d<=t0){items.push({today:true,d:t0});todayIn=true}items.push(e)});
   if(!todayIn)items.push({today:true,d:t0});
-  const dn=(a,b)=>Math.round((b-a)/864e5);
+  const dn=(a,b)=>Math.round(Math.abs(b-a)/864e5);
   let h='';
   items.forEach((e,i)=>{
     if(i){const g=dn(items[i-1].d,e.d),px=Math.round(Math.min(64,6+Math.sqrt(g)*9));
@@ -1132,7 +1141,7 @@ function visualTimeline(j){
     if(e.today)h+=`<div class="ve today"><i></i><span class="vd">Today</span><span class="vx"></span></div>`;
     else h+=`<div class="ve${e.d>t0?' fut':''}${/reject|closed/i.test(e.x)?' bad':''}${stepTap(e.x,e.m)?' tap':''}"${stepTap(e.x,e.m)?` data-step="${e.k}" role="button" tabindex="0"`:''}><i></i><span class="vd">${esc(e.label)}</span><span class="vx">${esc(e.x)}${e.m?.f?`<span class="clip" title="${e.m.f} file${e.m.f>1?'s':''}">${I(IC_CLIP)}</span>`:''}</span></div>`;
   });
-  return `<div class="vtl">${h}</div>`;
+  return `<div class="vtl${items.length<2?' one':''}">${h}</div>`;
 }
 
 /* tap a timeline step: see its email or calendar event, with files. Read only. */
