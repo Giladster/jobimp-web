@@ -324,11 +324,12 @@ function jobSteps(j){
   return g;
 }
 const curIdx=g=>{let c=-1;g.forEach((x,i)=>{if(!x.fut)c=i});return c<0&&g.length?0:c};
-function curStep(j){if(j.status==='offer')return 'offer';const g=jobSteps(j),c=curIdx(g);return c>=0?g[c].s:null}
+// The step a job is at: its latest step, done or scheduled (an HR call booked for next week counts now). Applied alone is no step yet.
+function curStep(j){if(j.status==='offer')return 'offer';const g=jobSteps(j).filter(x=>x.s!=='applied');return g.length?g[g.length-1].s:null}
 function miniSteps(j){
   const g=jobSteps(j).filter(x=>x.s!=='applied'),c=curIdx(g);if(!g.length)return '';
   const show=g.slice(-5),off=g.length-show.length;
-  return `<span class="mini"><span class="mdots">${show.map((x,i)=>`${i?'<i></i>':''}<b class="${i+off===c?'cur':x.fut?'fut':''}" title="${esc(x.name+' · '+x.date)}"></b>`).join('')}</span><span class="mlab">${esc(c>=0?g[c].name:'')}</span></span>`;
+  return `<span class="mini"><span class="mdots">${show.map((x,i)=>`${i?'<i></i>':''}<b class="${i+off===c?'cur':x.fut?'fut':''}" title="${esc(x.name+' · '+x.date)}"></b>`).join('')}</span><span class="mlab">${esc(g[g.length-1].name)}</span></span>`;
 }
 // Steps you add, change or remove by hand.
 function stepForm(t,del){
