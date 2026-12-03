@@ -13,7 +13,7 @@ module.exports = L.handle(async (req, res) => {
       res.statusCode = 302; res.setHeader('Location', uid ? '/' : '/?login=failed'); return res.end();
     }
     if (req.query?.google) { res.statusCode = 302; res.setHeader('Location', `${L.SSO()}/api/admin-sso?back=${encodeURIComponent('https://' + String(req.headers['x-forwarded-host'] || req.headers.host).split(',')[0].trim())}`); return res.end(); }
-    return res.status(200).json({ ok: L.signedIn(req), ready: !!process.env.ADMIN_SSO_SECRET, google: !!process.env.ADMIN_SSO_SECRET, code: process.env.VERCEL_GIT_COMMIT_REF || '' });
+    return res.status(200).json({ ok: L.signedIn(req), ready: !!process.env.ADMIN_SSO_SECRET, google: !!process.env.ADMIN_SSO_SECRET, code: process.env.APP_BRANCH || process.env.VERCEL_GIT_COMMIT_REF || '' });
   }
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST' });
   const b = await L.body(req);

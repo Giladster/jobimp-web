@@ -1,5 +1,6 @@
 // Runs JobImp as one plain Node server (for Google Cloud Run, or any server).
 // Same files as on Vercel: index.html + app.js for the page, api/*.js for the backend.
+// The admin site uses the same file (Dockerfile.admin copies it next to admin/).
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -9,6 +10,9 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 // Only these root files are public (never server code, package files or settings).
 const PRIVATE = new Set(['server.js', 'package.json', 'package-lock.json', 'vercel.json', 'Dockerfile']);
+// Extra headers for every reply, from this folder's vercel.json (the admin site uses them).
+let EXTRA = {};
+try { for (const h of JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8')).headers || []) if (h.source === '/(.*)') for (const x of h.headers) EXTRA[x.key] = x.value; } catch {}
 const routes = {};
 for (const f of fs.readdirSync(path.join(ROOT, 'api'))) if (f.endsWith('.js')) routes['/api/' + f.slice(0, -3)] = path.join(ROOT, 'api', f);
 
@@ -58,6 +62,7 @@ function serveFile(req, res, pathname) {
 function notFound(res) { res.statusCode = 404; res.setHeader('Content-Type', 'text/plain'); res.end('Not found'); }
 
 const server = http.createServer(async (req, res) => {
+  for (const k in EXTRA) res.setHeader(k, EXTRA[k]);
   try {
     const url = new URL(req.url, 'http://x');
     let p = url.pathname.replace(/\/+$/, '') || '/';
