@@ -55,7 +55,7 @@ create table if not exists prices (model text primary key, input numeric not nul
 insert into prices values ('claude-opus-5-5', 4, 20, 0.2, 5), ('claude-sonnet-5-5', 2, 10, 0.1, 2.5), ('claude-haiku-5-5', 0.1, 0.5, 0.01, 0.125), ('claude-fable-5-2', 8, 40, 0.2, 10) on conflict do nothing;`;
 
 async function q(text, params) {
-  if (!process.env.DATABASE_URL) throw err(503, 'DATABASE_URL is not set in this Vercel project yet.');
+  if (!process.env.DATABASE_URL) throw err(503, 'DATABASE_URL is not set in this project yet.');
   if (!pool) pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3, idleTimeoutMillis: 10000 });
   if (!ready) ready = pool.query(SCHEMA).catch(e => { ready = null; throw e; });
   await ready;
@@ -67,7 +67,7 @@ const COOKIE = 'jobimp_admin';
 const sha = s => crypto.createHash('sha256').update(s).digest();
 const same = (a, b) => crypto.timingSafeEqual(sha(String(a)), sha(String(b)));
 // Signing key for the admin cookie. ADMIN_SSO_SECRET is shared with the main app (Google sign-in pass).
-function key() { const s = process.env.ADMIN_SSO_SECRET; if (!s) throw err(503, 'ADMIN_SSO_SECRET is not set in this Vercel project yet.'); return sha('jobimp-admin:' + s); }
+function key() { const s = process.env.ADMIN_SSO_SECRET; if (!s) throw err(503, 'ADMIN_SSO_SECRET is not set in this project yet.'); return sha('jobimp-admin:' + s); }
 // The pass the main app gives after Google sign-in: "<expires>.<user id>.<signature>", valid 60 seconds.
 function readPass(p) {
   const s = process.env.ADMIN_SSO_SECRET; if (!s) return null;

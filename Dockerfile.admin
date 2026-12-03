@@ -1,0 +1,9 @@
+# JobImp Admin on Google Cloud Run: the admin/ folder served by the same small server (server.js).
+FROM node:24-slim
+WORKDIR /app
+ENV NODE_ENV=production
+COPY admin/package.json admin/package-lock.json ./
+RUN npm ci --omit=dev
+COPY admin/ ./
+COPY server.js ./server.js
+CMD ["node", "server.js"]

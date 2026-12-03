@@ -12,3 +12,6 @@ JobImp, a proactive job-search agent. Static front end (`index.html` + `app.js`)
 
 Gmail and Calendar are strictly read only: the code only allows GET calls plus the "watch" calls that ask Google for notifications.
 Settings: see `.env.example`.
+
+## Google Cloud Run
+`server.js` runs the same page + `api/` as one Node server (`Dockerfile`). Cloud Run builds it from GitHub. Settings are the same as on Vercel. The daily job is a Cloud Scheduler call to `/api/cron` with header `Authorization: Bearer <CRON_SECRET>`.

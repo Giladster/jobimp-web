@@ -221,12 +221,14 @@ const OPS = {
   },
   async user_items(b) {
     const id = str(b.id, 100), limit = int(b.limit, 30, 1, 100), offset = int(b.offset, 0, 0, 1e7);
-    const k = b.kind;
-    if (k === 'chats') return { rows: (await q(`select c.id, c.at, c.input, c.output, c.input_tokens, c.output_tokens, c.cache_read, ${COST} as cost, c.ms, c.ok, c.error, c.meta, c.model from ai_calls c ${PJ} where c.user_id = $1 and c.agent = 'agent' order by c.id desc limit $2 offset $3`, [id, limit, offset])).rows };
-    if (k === 'emails') return { rows: (await q(`select id, at, src, item_at, sender, subject, result from ai_log where user_id = $1 order by id desc limit $2 offset $3`, [id, limit, offset])).rows };
-    if (k === 'ai') return { rows: (await q(`select c.id, c.at, c.agent, c.model, c.input, c.output, c.input_tokens, c.output_tokens, ${COST} as cost, c.ms, c.ok, c.error from ai_calls c ${PJ} where c.user_id = $1 order by c.id desc limit $2 offset $3`, [id, limit, offset])).rows };
-    if (k === 'logs') return { rows: (await q(`select id, at, level, source, msg, meta from app_logs where user_id = $1 order by id desc limit $2 offset $3`, [id, limit, offset])).rows };
-    if (k === 'undo') return { rows: (await q(`select id, at, label, ask, undone from agent_undo where user_id = $1 order by id desc limit $2 offset $3`, [id, limit, offset])).rows };
+    const k = b.kind, days = int(b.days, 0, 0, 3650);
+    // Timeframe: only rows from the last N days (0 = everything kept).
+    const W = (a = '') => (days ? ` and ${a}at > now() - interval '${days} days'` : '');
+    if (k === 'chats') return { rows: (await q(`select c.id, c.at, c.input, c.output, c.input_tokens, c.output_tokens, c.cache_read, ${COST} as cost, c.ms, c.ok, c.error, c.meta, c.model from ai_calls c ${PJ} where c.user_id = $1 and c.agent = 'agent'${W('c.')} order by c.id desc limit $2 offset $3`, [id, limit, offset])).rows };
+    if (k === 'emails') return { rows: (await q(`select id, at, src, item_at, sender, subject, result from ai_log where user_id = $1${W()} order by id desc limit $2 offset $3`, [id, limit, offset])).rows };
+    if (k === 'ai') return { rows: (await q(`select c.id, c.at, c.agent, c.model, c.input, c.output, c.input_tokens, c.output_tokens, ${COST} as cost, c.ms, c.ok, c.error from ai_calls c ${PJ} where c.user_id = $1${W('c.')} order by c.id desc limit $2 offset $3`, [id, limit, offset])).rows };
+    if (k === 'logs') return { rows: (await q(`select id, at, level, source, msg, meta from app_logs where user_id = $1${W()} order by id desc limit $2 offset $3`, [id, limit, offset])).rows };
+    if (k === 'undo') return { rows: (await q(`select id, at, label, ask, undone from agent_undo where user_id = $1${W()} order by id desc limit $2 offset $3`, [id, limit, offset])).rows };
     throw err(400, 'Unknown list.');
   },
 
