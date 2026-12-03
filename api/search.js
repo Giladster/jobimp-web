@@ -79,7 +79,7 @@ module.exports = A.handle(async (req, res) => {
     const p = await S.plan(user.id, words);
     let pulls = [], note = '';
     if (S.has('APIFY_TOKEN')) {
-      pulls = await S.startPulls({ en: p.linkedin_keywords || words, he: p.hebrew_keywords || '', city: p.city || '', terms: (p.title_words || []).slice(0, 3) }, windowDays, null, cap);
+      pulls = await S.startPulls({ en: p.linkedin_keywords || words, he: p.hebrew_keywords || '', city: p.city || '', terms: (p.title_words || []).slice(0, 3), years: p.max_years ?? null }, windowDays, null, cap);
       const bad = [...new Set(pulls.filter(x => x.error).map(x => S.SITES[x.src].name))];
       if (bad.length) note = `${bad.join(' and ')} ${bad.length > 1 ? 'are' : 'is'} not answering right now. Showing saved jobs from ${bad.length > 1 ? 'them' : 'it'}.`;
     } else note = 'Job sites are not connected yet. Showing saved jobs.';

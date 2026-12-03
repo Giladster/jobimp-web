@@ -89,6 +89,7 @@ function liUrl(s, w) {
   u.searchParams.set('location', s.city ? `${s.city}, Israel` : 'Israel');
   if (!s.city) u.searchParams.set('geoId', '101620260');
   u.searchParams.set('f_TPR', 'r' + Math.round(Math.max(1 / 24, w) * 86400));
+  if (s.lv) u.searchParams.set('f_E', s.lv);
   return u.toString();
 }
 // "AI Solutions Manager OR GTM Engineer" -> ["AI Solutions Manager", "GTM Engineer"] (LinkedIn takes OR as is; other sites take a list).
@@ -185,7 +186,7 @@ async function health(src, actor, ok, error, jobs) {
 // Starts a pull for one site. Asks only for what is missing (Gilad, 2026-12-04): jobs we already have stay in our database,
 // so a repeat search asks the site only for jobs posted since the last pull of this search. The first time: the whole window.
 async function startPull(src, s, windowDays, cap) {
-  const site = SITES[src], key = runKey(src, s.en || s.he, s.city), now = Date.now(), want = now - windowDays * 86400e3;
+  const site = SITES[src], key = runKey(src, s.en || s.he, s.city) + (s.lv ? `|lv${s.lv}` : ''), now = Date.now(), want = now - windowDays * 86400e3;
   const { rows: [old] } = await q(`select * from search_runs where key=$1`, [key]);
   if (old && (old.status === 'running' || old.status === 'saving') && now - new Date(old.started_at) < 10 * 60e3) return { key, started: false, status: 'running' };
   const doneAt = old?.status === 'done' && old.done_at ? +new Date(old.done_at) : 0, from = old?.covered_from ? +new Date(old.covered_from) : Infinity;
@@ -219,17 +220,20 @@ async function startPull(src, s, windowDays, cap) {
 const TIME_S = { linkedin: 120, drushim: 90, alljobs: 90 };
 const runActor = (actor, s, days, cap, src) => apify(`/acts/${actor.id}/runs?maxItems=${pullN(cap)}&maxTotalChargeUsd=${pullUsd(cap)}&timeout=${TIME_S[src] || 90}`, { method: 'POST', body: JSON.stringify(actor.input(s, days, pullN(cap))) });
 // LinkedIn brings most results (Gilad): the other sites are asked for half as many.
-const siteCap = (src, cap) => (src === 'linkedin' || !cap ? cap : Math.max(5, Math.ceil(cap / 2)));
+// A years limit removes many jobs after the pull (e.g. most "Full Stack" posts ask 4-5+ years), so we pull 3 times as many.
+const siteCap = (src, cap, years) => { const c = src === 'linkedin' || !cap ? cap : Math.max(5, Math.ceil(cap / 2)); return c && years != null ? c * 3 : c; };
+// LinkedIn experience levels (f_E): 1 internship, 2 entry, 3 associate, 4 mid-senior. Only used when the user gave a years limit.
+const levels = y => (y == null ? '' : y <= 1 ? '1,2' : y <= 3 ? '2,3' : y <= 5 ? '2,3,4' : '');
 
 // Starts all sites (one failing site does not stop the others).
 async function startPulls(s, windowDays, only, cap) {
   // Each title gets its own LinkedIn search (like typing it on linkedin.com), so "A OR B" does not mix in unrelated posts.
   const jobs = [];
   for (const src of SITE_KEYS.filter(k => !only || only.includes(k))) {
-    if (src === 'linkedin') for (const t of orParts(s.en).slice(0, 3)) jobs.push([src, { ...s, en: t.replace(/"/g, '') }]);
+    if (src === 'linkedin') for (const t of orParts(s.en).slice(0, 3)) jobs.push([src, { ...s, en: t.replace(/"/g, ''), lv: levels(s.years) }]);
     else jobs.push([src, s]);
   }
-  return Promise.all(jobs.map(([src, x]) => startPull(src, x, windowDays, siteCap(src, cap)).catch(e => ({ key: null, src, error: e.message }))));
+  return Promise.all(jobs.map(([src, x]) => startPull(src, x, windowDays, siteCap(src, cap, s.years)).catch(e => ({ key: null, src, error: e.message }))));
 }
 
 // Checks a running pull. When it is done, saves its jobs. Safe to call many times.
