@@ -151,6 +151,51 @@ const OPS = {
     const cost = p ? ((u.input_tokens || 0) * p.input + (u.output_tokens || 0) * p.output + (u.cache_read_input_tokens || 0) * p.cache_read + (u.cache_creation_input_tokens || 0) * p.cache_write) / 1e6 : null;
     return { text, usage: u, ms, cost, stop: r.stop_reason };
   },
+  /* ---------- Evals: every AI request step by step, auto flags, good/bad ratings ---------- */
+  async evals(b) {
+    const days = int(b.days, 7, 1, 365), limit = int(b.limit, 50, 1, 200), offset = int(b.offset, 0, 0, 1e7);
+    let user = str(b.user, 200).trim();
+    if (user.includes('@')) user = (await q(`select id from users where lower(google_email) = lower($1)`, [user])).rows[0]?.id || '-none-';
+    const FLAGS = ['', 'flagged', 'error', 'slow', 'reask', 'undo', 'bad', 'good', 'unrated'];
+    const flag = FLAGS.includes(b.flag) ? b.flag : '';
+    const base = `with b as (
+      select c.id, c.at, c.user_id, u.google_email as email, c.agent, c.model, c.ms, c.ok, c.error, c.input, c.meta, c.rating, ${COST} as cost,
+        coalesce(jsonb_array_length(c.trace), 0) as nsteps,
+        not c.ok as f_error, coalesce(c.ms, 0) > 20000 as f_slow,
+        (c.agent = 'agent' and exists (select 1 from ai_calls n where n.user_id = c.user_id and n.agent = 'agent' and n.id > c.id
+          and n.at < c.at + interval '2 minutes' and coalesce(n.meta->>'mode', '') <> 'plan confirmed')) as f_reask,
+        exists (select 1 from agent_undo a where a.id = case when c.meta->>'undo_id' ~ '^[0-9]+$' then (c.meta->>'undo_id')::int end
+          and a.undone and jsonb_array_length(a.before) > 0) as f_undo
+      from ai_calls c ${PJ} left join users u on u.id = c.user_id
+      where c.at > now() - make_interval(days => $1) and ($2 = '' or c.agent = $2) and ($3 = '' or c.user_id = $3))`;
+    const args = [days, str(b.agent, 50), user];
+    const where = { '': 'true', flagged: '(f_error or f_slow or f_reask or f_undo or rating = -1)', error: 'f_error', slow: 'f_slow', reask: 'f_reask', undo: 'f_undo',
+      bad: 'rating = -1', good: 'rating = 1', unrated: 'rating is null' }[flag];
+    const [{ rows }, { rows: [sum] }, { rows: agents }] = await Promise.all([
+      q(`${base} select * from b where ${where} order by id desc limit $4 offset $5`, [...args, limit, offset]),
+      q(`${base} select count(*) n, count(*) filter (where f_error or f_slow or f_reask or f_undo or rating = -1) flagged, count(*) filter (where f_error) errors,
+          count(*) filter (where f_slow) slow, count(*) filter (where f_reask) reask, count(*) filter (where f_undo) undo,
+          count(*) filter (where rating = 1) good, count(*) filter (where rating = -1) bad from b`, args),
+      q(`select distinct agent from ai_calls where at > now() - interval '90 days' order by 1`),
+    ]);
+    return { rows: rows.map(r => ({ ...r, input: r.input ? r.input.replace(/^<screen[\s\S]*?<\/screen>\s*/, '').slice(0, 300) : '' })), sum, agents: agents.map(a => a.agent) };
+  },
+  async eval_trace(b) {
+    const id = int(b.id, 0, 0, 9e15);
+    const { rows: [r] } = await q(`select c.*, u.google_email as email, ${COST} as cost from ai_calls c ${PJ} left join users u on u.id = c.user_id where c.id = $1`, [id]);
+    if (!r) throw err(404, 'Not found.');
+    const undoId = /^[0-9]+$/.test(r.meta?.undo_id ?? '') ? +r.meta.undo_id : null;
+    const undo = undoId ? (await q(`select id, at, label, items, undone, jsonb_array_length(before) > 0 as can_undo from agent_undo where id = $1`, [undoId])).rows[0] || null : null;
+    const next = r.agent === 'agent' ? (await q(`select id, at, input from ai_calls where user_id = $1 and agent = 'agent' and id > $2 and at < $3::timestamptz + interval '2 minutes' order by id limit 1`, [r.user_id, r.id, r.at])).rows[0] || null : null;
+    return { row: r, undo, next };
+  },
+  async eval_rate(b) {
+    const id = int(b.id, 0, 0, 9e15), rating = [1, -1].includes(+b.rating) ? +b.rating : null;
+    await q(`update ai_calls set rating = $2, rating_note = nullif($3, ''), rated_at = now() where id = $1`, [id, rating, str(b.note, 2000).trim()]);
+    await L.log('info', `Admin: rated AI call ${id} ${rating === 1 ? 'good' : rating === -1 ? 'bad' : '(cleared)'}`);
+    return { ok: true };
+  },
+
   async ai_calls(b) {
     const limit = int(b.limit, 50, 1, 200), offset = int(b.offset, 0, 0, 1e7);
     const { rows } = await q(`select c.id, c.at, c.user_id, u.google_email as email, c.agent, c.model, c.version_id, c.ab, c.input_tokens, c.output_tokens, c.cache_read, c.cache_write,

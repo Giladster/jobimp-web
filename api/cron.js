@@ -20,9 +20,9 @@ module.exports = A.handle(async (req, res) => {
   await q(`delete from ai_log where at < now() - interval '60 days'`).catch(() => {});
   // Privacy: emails that were not about a job leave no trace (older rows from before this rule).
   await q(`delete from ai_log where result->>'did' = 'Skipped: not about a job application'`).catch(() => {});
-  // Admin data: logs 30 days, AI calls 90 days, outside-call counts 1 year.
+  // Admin data: logs 30 days, AI calls 90 days (rated ones are kept for evals), outside-call counts 1 year.
   await q(`delete from app_logs where at < now() - interval '30 days'`).catch(() => {});
-  await q(`delete from ai_calls where at < now() - interval '90 days'`).catch(() => {});
+  await q(`delete from ai_calls where at < now() - interval '90 days' and rating is null`).catch(() => {});
   await q(`delete from api_calls where day < current_date - 365`).catch(() => {});
   O.log('info', 'cron', `Daily run: ${report.length} users`, { report });
   return res.status(200).json({ ok: true, report });

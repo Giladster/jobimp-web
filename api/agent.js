@@ -80,6 +80,12 @@ const dayLabel = user => new Date().toLocaleDateString('en-US', { timeZone: user
 const withLine = (user, j, line) => JSON.stringify([[dayLabel(user), clip(line, 120), { s: 'agent', id: '' }], ...(j.tl || [])].slice(0, 60));
 
 // One change set = all changes from one request. It remembers the "before" so it can be undone.
+// One tool step for the admin trace: what went in and what came back (cut to a sane size).
+function toolStep(name, input, out, t1) {
+  const res = JSON.stringify(out ?? null);
+  return { t: 'tool', name, input, result: res.length > 6000 ? res.slice(0, 6000) + '…' : res, ok: !out?.error, ms: Date.now() - t1 };
+}
+
 function changeSet(user, ask) {
   const before = [], seen = new Set(), done = [], items = [];
   return {
@@ -240,13 +246,19 @@ module.exports = A.handle(async (req, res) => {
     // The user said OK to a plan: do exactly those steps.
     const calls = (Array.isArray(b.calls) ? b.calls : []).slice(0, 20).filter(c => c && TOOLS.some(t => t.name === c.name) && c.input && typeof c.input === 'object');
     if (!calls.length) throw err(400, 'Nothing to do.');
-    const cs = changeSet(user, b.ask);
+    const cs = changeSet(user, b.ask), trace = [], t0 = Date.now();
     for (const c of calls) {
+      const t1 = Date.now();
       const out = await runTool(user, c.name, c.input, cs).catch(e => ({ error: e.message }));
+      trace.push(toolStep(c.name, c.input, out, t1));
       if (out.error) cs.done.push(`Could not: ${describe(c, {})} (${out.error})`);
     }
     const undoId = await cs.save();
-    return res.status(200).json({ text: cs.done.length ? 'Done.\n' + cs.done.join('\n') : 'Nothing changed.', changed: cs.items.length > 0, undoId, changes: cs.items });
+    const text = cs.done.length ? 'Done.\n' + cs.done.join('\n') : 'Nothing changed.';
+    // Admin Evals: the user said OK to a plan; log what each step did (no AI call here).
+    await O.logAI({ agent: 'agent', cfg: { model: null }, uid: user.id, usage: {}, ms: Date.now() - t0, ok: !trace.some(x => !x.ok), input: b.ask ? clip(String(b.ask), 4000) : '(plan the user said OK to)', output: text,
+      meta: { steps: 0, tools: calls.map(c => c.name), mode: 'plan confirmed', undo_id: undoId, changes: cs.items }, trace });
+    return res.status(200).json({ text, changed: cs.items.length > 0, undoId, changes: cs.items });
   }
 
   if (!hasKey()) throw err(503, 'The AI key is not set yet.');
@@ -278,16 +290,19 @@ module.exports = A.handle(async (req, res) => {
   const cs = changeSet(user, ask);
   let text = '';
   // Admin log: the user's question and the answer, tokens of all steps added up, and the tools used.
-  const t0 = Date.now(), usage = {}, used = [];
-  let steps = 0;
-  const done = (out, ok = true, error) => O.logAI({ agent: 'agent', cfg, uid: user.id, usage, ms: Date.now() - t0, ok, error, input: ask, output: out, meta: { steps, tools: used, mode: plan ? 'ask first' : 'auto', page: sc?.view || null } });
+  const t0 = Date.now(), usage = {}, used = [], trace = [];
+  let steps = 0, undoId = null;
+  const done = (out, ok = true, error) => O.logAI({ agent: 'agent', cfg, uid: user.id, usage, ms: Date.now() - t0, ok, error, input: ask, output: out, trace,
+    meta: { steps, tools: used, mode: plan ? 'ask first' : 'auto', page: sc?.view || null, undo_id: undoId, changes: cs.items.length ? cs.items : undefined } });
   for (let step = 0; step < 6; step++) {
-    let r;
+    let r; const t1 = Date.now();
     try { r = await client.messages.create({ model: cfg.model, max_tokens: cfg.max_tokens, system, tools: TOOLS, output_config: { effort: cfg.effort }, messages: msgs }); }
-    catch (e) { await done(text, false, e.message); throw e; }
+    catch (e) { trace.push({ t: 'model', ms: Date.now() - t1, error: clip(e.message, 500) }); await done(text, false, e.message); throw e; }
     steps++; O.addUsage(usage, r.usage);
     text = r.content.filter(c => c.type === 'text').map(c => c.text).join('').trim();
     const calls = r.content.filter(c => c.type === 'tool_use');
+    trace.push({ t: 'model', ms: Date.now() - t1, in: (r.usage?.input_tokens || 0) + (r.usage?.cache_read_input_tokens || 0) + (r.usage?.cache_creation_input_tokens || 0), out: r.usage?.output_tokens || 0,
+      text: clip(text, 4000), stop: r.stop_reason, calls: calls.map(c => c.name) });
     used.push(...calls.map(c => c.name));
     if (r.stop_reason !== 'tool_use' || !calls.length) break;
     if (plan && !cs.done.length) {
@@ -300,12 +315,14 @@ module.exports = A.handle(async (req, res) => {
     msgs.push({ role: 'assistant', content: r.content });
     const results = [];
     for (const c of calls) {
+      const t1 = Date.now();
       const out = await runTool(user, c.name, c.input || {}, cs).catch(e => ({ error: e.message }));
+      trace.push(toolStep(c.name, c.input || {}, out, t1));
       results.push({ type: 'tool_result', tool_use_id: c.id, content: JSON.stringify(out), ...(out.error ? { is_error: true } : {}) });
     }
     msgs.push({ role: 'user', content: results });
   }
-  const undoId = await cs.save();
+  undoId = await cs.save();
   const answer = text || (cs.done.length ? cs.done.join('\n') : 'Sorry, I could not answer that. Try asking another way.');
   await done(answer);
   return res.status(200).json({ text: answer, changed: cs.items.length > 0, undoId, changes: cs.items });

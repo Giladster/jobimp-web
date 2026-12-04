@@ -123,6 +123,10 @@ create table if not exists ai_calls (
 );
 create index if not exists ai_calls_at on ai_calls (at desc);
 create index if not exists ai_calls_user on ai_calls (user_id, id desc);
+alter table ai_calls add column if not exists trace jsonb;
+alter table ai_calls add column if not exists rating smallint;
+alter table ai_calls add column if not exists rating_note text;
+alter table ai_calls add column if not exists rated_at timestamptz;
 create table if not exists app_logs (
   id bigserial primary key, at timestamptz not null default now(), level text not null, source text not null,
   user_id text, msg text not null, meta jsonb

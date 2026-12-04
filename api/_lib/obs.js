@@ -112,14 +112,17 @@ async function flagsFor(uid) {
 }
 
 // One row per AI call (or per Agent question: all its steps added up).
-async function logAI({ agent, cfg, uid, usage, ms, ok = true, error, input, output, meta }) {
+// trace (optional): the request step by step, for the admin Evals page. Each step is
+// { t: 'model', ms, in, out, cache, text, stop } or { t: 'tool', name, input, result, ok, ms }.
+async function logAI({ agent, cfg, uid, usage, ms, ok = true, error, input, output, meta, trace }) {
   const u = usage || {};
   count('claude', uid, ok, ms);
-  await q(`insert into ai_calls (user_id, agent, model, version_id, ab, input_tokens, output_tokens, cache_read, cache_write, ms, ok, error, input, output, meta)
-    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+  const tr = Array.isArray(trace) && trace.length ? JSON.stringify(trace.slice(0, 60)) : null;
+  await q(`insert into ai_calls (user_id, agent, model, version_id, ab, input_tokens, output_tokens, cache_read, cache_write, ms, ok, error, input, output, meta, trace)
+    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
     [uid || ctx()?.uid || null, agent, cfg?.model || null, cfg?.version_id || null, cfg?.ab || null, u.input_tokens || 0, u.output_tokens || 0,
       u.cache_read_input_tokens || 0, u.cache_creation_input_tokens || 0, Math.round(ms || 0), ok, error ? clip(error, 1000) : null,
-      clip(input, 20000), clip(output, 20000), meta ? JSON.stringify(meta) : null]).catch(e => console.error('ai log failed', e.message));
+      clip(input, 20000), clip(output, 20000), meta ? JSON.stringify(meta) : null, tr]).catch(e => console.error('ai log failed', e.message));
   if (!ok) log('error', agent, `AI call failed: ${clip(error, 300)}`, { model: cfg?.model }, uid);
 }
 const addUsage = (a, b) => { for (const k of ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']) a[k] = (a[k] || 0) + (b?.[k] || 0); return a; };

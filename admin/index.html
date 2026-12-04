@@ -109,6 +109,12 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--panel2); }
 .utable th, .utable td { padding: 4px 6px; border: none; font-size: 12px; text-align: right; }
 .utable th:first-child, .utable td:first-child { text-align: left; padding-left: 0; }
 .envtag { margin: 0 10px 14px; font-weight: 600; letter-spacing: .5px; }
+.tstep { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.tstep:last-child { border-bottom: none; }
+.tstep > .grow { min-width: 0; }
+.tstep .grid2 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+.tnum { flex: none; width: 24px; height: 24px; border-radius: 99px; background: var(--panel2); border: 1px solid var(--line); color: var(--dim); font-size: 11px; display: flex; align-items: center; justify-content: center; }
+.tnum.act { background: var(--accent-soft); color: var(--accent); border-color: rgba(167,139,250,.35); }
 .note { background: var(--accent-soft); border-radius: 8px; padding: 8px 12px; margin: 10px 0; }
 @media (max-width: 760px) {
   .shell { flex-direction: column; }
