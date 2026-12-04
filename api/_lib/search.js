@@ -9,7 +9,8 @@ const O = require('./obs');
 
 const APIFY = 'https://api.apify.com/v2';
 const DIM = 1024;                       // voyage-3.5-lite vector size
-const FRESH_H = 24;                     // a search pulled less than 24h ago is not pulled again
+const GAP_MIN = 10;                     // the same search again within 10 minutes: no new pull (nothing new posted yet)
+const KEEP_DAYS = 30;                   // saved jobs not seen for 30 days are deleted (daily)
 const PULL_MAX = 100;                   // jobs per Apify run
 const RUN_MAX_USD = 0.5;                // hard spend cap per Apify run
 const RESULTS = 50;                     // results per search
@@ -117,6 +118,9 @@ alter table listings add column if not exists last_key text;
 alter table search_runs add column if not exists s jsonb;
 alter table search_runs add column if not exists tried text[];
 alter table search_runs add column if not exists runs text[];
+alter table search_runs add column if not exists gap boolean not null default false;
+alter table search_runs add column if not exists full_cap int;
+alter table search_runs add column if not exists full_items int;
 create table if not exists listing_runs (run_id text not null, listing_id bigint not null references listings(id) on delete cascade, primary key (run_id, listing_id));
 create table if not exists searches (
   id bigserial primary key, at timestamptz not null default now(), user_id text, words text not null, filters jsonb,
@@ -178,19 +182,20 @@ async function health(src, actor, ok, error, jobs) {
       ${ok ? `ok_at = now(), fails = 0` : `fail_at = now(), fails = source_health.fails + 1, last_error = $3`}`, [src, actor, ok ? null : clip(error, 500), jobs || 0]).catch(() => {});
 }
 
-// Starts a pull for one site. Asks only for what is missing:
-// nothing if the same search covered this window in the last 24 hours, else only the days since the last pull (or the whole window).
+// Starts a pull for one site. Asks only for what is missing (Gilad, 2026-12-04): jobs we already have stay in our database,
+// so a repeat search asks the site only for jobs posted since the last pull of this search. The first time: the whole window.
 async function startPull(src, s, windowDays, cap) {
   const site = SITES[src], key = runKey(src, s.en || s.he, s.city), now = Date.now(), want = now - windowDays * 86400e3;
   const { rows: [old] } = await q(`select * from search_runs where key=$1`, [key]);
   if (old && (old.status === 'running' || old.status === 'saving') && now - new Date(old.started_at) < 10 * 60e3) return { key, started: false, status: 'running' };
   const doneAt = old?.status === 'done' && old.done_at ? +new Date(old.done_at) : 0, from = old?.covered_from ? +new Date(old.covered_from) : Infinity;
-  // The last pull was capped lower than now asked (and hit its cap)? Then it does not cover this search.
-  const oldCap = old ? pullN(old.cap) : 0, n = pullN(cap);
-  const capOk = !old || ((oldCap >= n || (old.items != null && old.items < oldCap)) && old.items !== 0);
-  if (doneAt && capOk && now - doneAt < FRESH_H * 3600e3 && from <= want + 3600e3) return { key, started: false, status: 'done' };
-  // Covered before? Then only the gap since the last pull.
-  const gapDays = doneAt && capOk && from <= want ? (now - doneAt) / 86400e3 + 0.05 : windowDays;
+  // The first (full) pull was capped lower than now asked and hit its cap, or found nothing? Then it does not cover this search: pull it all again.
+  const fullCap = old ? pullN(old.full_cap ?? old.cap) : 0, fullItems = old?.full_items ?? old?.items, n = pullN(cap);
+  const capOk = !old || ((fullCap >= n || (fullItems != null && fullItems < fullCap)) && fullItems !== 0);
+  const since = old?.started_at ? +new Date(old.started_at) : 0;
+  if (doneAt && capOk && from <= want + 3600e3 && now - since < GAP_MIN * 60e3) return { key, started: false, status: 'done' };
+  // Covered before? Then only the time since the last pull started (+1 hour overlap; the same job is saved once).
+  const gapDays = doneAt && capOk && from <= want ? (now - since) / 86400e3 + 1 / 24 : windowDays;
   const pullDays = Math.min(windowDays, gapDays);
   const actor = await pickActor(src);
   let d;
@@ -203,7 +208,8 @@ async function startPull(src, s, windowDays, cap) {
     [key, src, actor.id, s.en || s.he, s.city || 'Israel', d.data.id, d.data.defaultDatasetId, coveredFrom, +pullDays.toFixed(2)]);
   // runs = the Apify runs whose jobs make up this search now (a fresh pull starts over, a gap pull adds to the last one).
   const gap = !!(doneAt && capOk && from <= want);
-  await q(`update search_runs set cap=$2, s=$3, tried=$4, runs = case when $5 then array_append(coalesce(runs, '{}'), $6::text) else array[$6::text] end where key=$1`,
+  await q(`update search_runs set cap=$2, s=$3, tried=$4, gap=$5, runs = case when $5 then array_append(coalesce(runs, '{}'), $6::text) else array[$6::text] end,
+      full_cap = case when $5 then full_cap else $2 end, full_items = case when $5 then full_items else null end where key=$1`,
     [key, cap ?? null, JSON.stringify(s), [actor.id], gap, d.data.id]);
   O.log('info', 'apify', `${site.name} pull started: "${s.en}${s.he ? ' / ' + s.he : ''}" ${s.city || 'Israel'}, last ${pullDays.toFixed(1)} days (${actor.id})`, { run: d.data.id });
   return { key, started: true, status: 'running' };
@@ -269,7 +275,7 @@ async function checkPull(key) {
       }
     }
     const n = await saveListings(r.source, list, key, r.run_id);
-    await q(`update search_runs set status='done', done_at=now(), items=$2, cost_usd=$3 where key=$1`, [key, n, cost]);
+    await q(`update search_runs set status='done', done_at=now(), items=$2, cost_usd=$3, full_items = case when gap then full_items else $2 end where key=$1`, [key, n, cost]);
     // Items came back but none could be read: the scraper's output changed. Count it as a failure so the backup takes over.
     if (list.length && !n) await health(r.source, r.actor, false, `Got ${list.length} items but could not read any (fields changed?)`);
     else await health(r.source, r.actor, true, null, n);
@@ -563,4 +569,16 @@ async function check(uid, words, rows, cap) {
   return [...ok, ...rest].map(p => ({ ...p, close: false }));
 }
 
-module.exports = { embedOk, init, startPulls, checkPull, stopPull, enrich, plan, candidates, check, SITES, SITE_KEYS, WINDOWS, RESULTS, CAPS, has, isVec: () => vec, order, liUrl };
+// Daily (api/cron.js): jobs no site has shown us for 30 days are deleted, with their vectors (Gilad, 2026-12-04: no long job history for now).
+async function cleanup() {
+  await init();
+  const { rows } = await q(`select id from listings where last_seen < now() - make_interval(days => $1)`, [KEEP_DAYS]);
+  if (!rows.length) return 0;
+  const ids = rows.map(r => r.id);
+  await q(`delete from listing_actions where listing_id = any($1::bigint[])`, [ids]);
+  await q(`delete from listings where id = any($1::bigint[])`, [ids]);   // chunks + run links go with them (on delete cascade)
+  O.log('info', 'search', `Daily cleanup: deleted ${ids.length} jobs not seen for ${KEEP_DAYS} days`);
+  return ids.length;
+}
+
+module.exports = { cleanup, embedOk, init, startPulls, checkPull, stopPull, enrich, plan, candidates, check, SITES, SITE_KEYS, WINDOWS, RESULTS, CAPS, has, isVec: () => vec, order, liUrl };

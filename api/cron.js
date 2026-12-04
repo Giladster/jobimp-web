@@ -24,6 +24,9 @@ module.exports = A.handle(async (req, res) => {
   await q(`delete from app_logs where at < now() - interval '30 days'`).catch(() => {});
   await q(`delete from ai_calls where at < now() - interval '90 days' and rating is null`).catch(() => {});
   await q(`delete from api_calls where day < current_date - 365`).catch(() => {});
+  // Job search: jobs not seen for 30 days are deleted.
+  const jobsDeleted = await require('./_lib/search').cleanup().catch(e => { O.log('error', 'cron', `Job cleanup failed: ${e.message}`); return null; });
+  report.push({ jobsDeleted });
   O.log('info', 'cron', `Daily run: ${report.length} users`, { report });
   return res.status(200).json({ ok: true, report });
 });
