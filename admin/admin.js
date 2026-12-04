@@ -136,7 +136,7 @@ async function route() {
 window.addEventListener('hashchange', route);
 
 const EVST = { agent: '', flag: '', days: 7, user: '' };
-const AGENT_NAMES = { agent: 'Agent (chat)', email_reader: 'Email reader', steps: 'Steps builder', job_reader: 'Job reader', search_agent: 'Search agent' };
+const AGENT_NAMES = { search: 'Job search', agent: 'Agent (chat)', email_reader: 'Email reader', steps: 'Steps builder', job_reader: 'Job reader', search_agent: 'Search agent' };
 const flagPills = r => [r.f_error && pill('error', 'bad'), r.f_slow && pill('slow', 'warn'), r.f_reask && pill('asked again', 'warn'), r.f_undo && pill('undone', 'bad')].filter(Boolean).join(' ');
 const head = (title, sub) => `<h1>${esc(title)}</h1><p class="sub">${sub || ''}</p>`;
 
@@ -236,30 +236,34 @@ const VIEWS = {
   },
 
   async eval(m, id) {
-    const { row: r, undo, next } = await api('eval_trace', { id });
-    const q0 = (r.input || '').replace(/^<screen[\s\S]*?<\/screen>\s*/, '');
-    const tr = Array.isArray(r.trace) ? r.trace : [];
+    const { row: r, undo, next, search: sr } = await api('eval_trace', { id });
+    const q0 = sr ? sr.words : (r.input || '').replace(/^<screen[\s\S]*?<\/screen>\s*/, '');
+    const tr = sr ? sr.steps : Array.isArray(r.trace) ? r.trace : [];
     const pretty = v => { try { return JSON.stringify(typeof v === 'string' ? JSON.parse(v) : v, null, 2); } catch { return String(v ?? ''); } };
     let n = 0;
     const stepHtml = x => {
       n++;
-      if (x.t === 'model') return `<div class="tstep"><div class="tnum">${n}</div><div class="grow"><div class="row"><b>Claude ${x.calls?.length ? 'decided to act' : 'answered'}</b>${x.error ? pill('failed', 'bad') : ''}<span class="faint grow" style="text-align:right">${big(x.in)} in · ${big(x.out)} out · ${ms(x.ms)}</span></div>
-        ${x.error ? `<p class="err">${esc(x.error)}</p>` : ''}${x.text ? `<div class="pre">${esc(x.text)}</div>` : ''}${x.calls?.length ? `<div class="dim" style="margin-top:6px">Next: ${x.calls.map(c => esc(c)).join(', ')}</div>` : ''}</div></div>`;
+      const io = (a, b) => `<div class="grid2"><div><span class="dim">Sent</span><div class="pre">${esc(pretty(a))}</div></div><div><span class="dim">Result</span><div class="pre">${esc(pretty(b))}</div></div></div>`;
+      if (x.t === 'model') return `<div class="tstep"><div class="tnum">${n}</div><div class="grow"><div class="row"><b>${esc(x.title || `Claude ${x.calls?.length ? 'decided to act' : 'answered'}`)}</b>${x.error || x.ok === false ? pill('failed', 'bad') : ''}<span class="faint grow" style="text-align:right">${x.model ? esc(x.model.replace('claude-', '')) + ' · ' : ''}${big(x.in)} in · ${big(x.out)} out${x.cost != null ? ' · ' + money(x.cost) : ''} · ${ms(x.ms)}</span></div>
+        ${x.error ? `<p class="err">${esc(x.error)}</p>` : ''}${x.text ? `<div class="pre">${esc(x.text)}</div>` : ''}${x.sent != null ? io(x.sent, x.result ?? '') : ''}${x.calls?.length ? `<div class="dim" style="margin-top:6px">Next: ${x.calls.map(c => esc(c)).join(', ')}</div>` : ''}</div></div>`;
+      if (x.title) return `<div class="tstep"><div class="tnum act">${n}</div><div class="grow"><div class="row"><b>${esc(x.title)}</b>${x.ok ? '' : pill('failed', 'bad')}<span class="faint grow" style="text-align:right">${x.ms != null ? ms(x.ms) : ''}</span></div>${io(x.input, x.result)}</div></div>`;
       return `<div class="tstep"><div class="tnum act">${n}</div><div class="grow"><div class="row"><b>Action: ${esc(x.name)}</b>${x.ok ? pill('worked', 'good') : pill('failed', 'bad')}<span class="faint grow" style="text-align:right">${ms(x.ms)}</span></div>
         <div class="grid2"><div><span class="dim">Sent</span><div class="pre">${esc(pretty(x.input))}</div></div><div><span class="dim">Result</span><div class="pre">${esc(pretty(x.result))}</div></div></div></div></div>`;
     };
     const changes = r.meta?.changes || undo?.items || [];
     m.innerHTML = `<p><a href="#evals">← Evals</a></p>` + head(q0.length > 120 ? q0.slice(0, 120) + '…' : q0 || '(no input)',
-      `${esc(AGENT_NAMES[r.agent] || r.agent)} · ${r.user_id ? `<a href="#user/${encodeURIComponent(r.user_id)}">${esc(r.email || r.user_id)}</a>` : 'admin'} · ${dt(r.at)}`) + `
-      <div class="tiles">${tile('Time', ms(r.ms))}${tile('Cost', money(r.cost))}${tile('Tokens', `${big(r.input_tokens + r.cache_read)} / ${big(r.output_tokens)}`, 'in / out')}${tile('Model', (r.model || '–').replace('claude-', ''), r.meta?.mode || '')}${tile('Steps', num(tr.length || '–'))}</div>
-      <div class="row" style="margin-top:12px">${flagPills({ f_error: !r.ok, f_slow: (r.ms || 0) > 20000, f_reask: !!next, f_undo: !!(undo && undo.undone && undo.can_undo) }) || '<span class="faint">No problems found automatically.</span>'}</div>
+      `${esc(sr ? 'Job search' : AGENT_NAMES[r.agent] || r.agent)} · ${r.user_id ? `<a href="#user/${encodeURIComponent(r.user_id)}">${esc(r.email || r.user_id)}</a>` : 'admin'} · ${dt(sr ? sr.at : r.at)}`) + (sr ? `
+      <div class="tiles">${tile('Time', ms(sr.ms), 'from search to results')}${tile('Cost', money(sr.cost), 'AI + job sites')}${tile('Tokens', `${big(sr.tokens_in)} / ${big(sr.tokens_out)}`, 'in / out')}${tile('Results', num(sr.n))}${tile('Steps', num(tr.length))}</div>
+      <div class="row" style="margin-top:12px">${flagPills({ f_error: sr.any_error, f_slow: sr.ms > 180000 }) || '<span class="faint">No problems found automatically.</span>'}</div>` : `
+      <div class="tiles">${tile('Time', ms(r.ms))}${tile('Cost', money(r.cost))}${tile('Tokens', `${big(r.input_tokens + r.cache_read)} / ${big(r.output_tokens)}`, 'in / out')}${tile('Model', (r.model || '–').replace('claude-', ''), r.meta?.mode || '')}${tile('Steps', num(tr.length || 1))}</div>
+      <div class="row" style="margin-top:12px">${flagPills({ f_error: !r.ok, f_slow: (r.ms || 0) > 20000, f_reask: !!next, f_undo: !!(undo && undo.undone && undo.can_undo) }) || '<span class="faint">No problems found automatically.</span>'}</div>`) + `
       <h2>Your rating</h2>
       <div class="card"><div class="row"><button data-r="1" class="${r.rating === 1 ? 'primary' : ''}">👍 Good</button><button data-r="-1" class="${r.rating === -1 ? 'primary' : ''}">👎 Bad</button>${r.rating ? '<button data-r="0" class="link">Clear</button>' : ''}<span class="faint">${r.rated_at ? 'rated ' + dt(r.rated_at) : ''}</span></div>
         <label style="margin-top:10px">Note (what was wrong, what it should have done)<textarea id="enote" rows="2">${esc(r.rating_note || '')}</textarea></label></div>
       ${r.error ? `<h2>Error</h2><p class="err">${esc(r.error)}</p>` : ''}
       <h2>${tr.length ? 'Steps' : 'What went in'}</h2>
       ${tr.length ? `<div class="card">${(q0 ? `<div class="tstep"><div class="tnum">Q</div><div class="grow"><b>Asked</b><div class="pre">${esc(q0)}</div></div></div>` : '') + tr.map(stepHtml).join('')}</div>` : `<div class="pre">${esc(r.input || '–')}</div>`}
-      <h2>${r.agent === 'agent' ? 'Final answer' : 'What came out'}</h2><div class="pre">${esc(r.output || '–')}</div>
+      ${sr ? '' : `<h2>${r.agent === 'agent' ? 'Final answer' : 'What came out'}</h2><div class="pre">${esc(r.output || '–')}</div>`}
       ${changes.length ? `<h2>What changed</h2><div class="card">${changes.map(c => `<div>• ${esc(c.text || JSON.stringify(c))}</div>`).join('')}${undo ? `<p class="faint" style="margin:8px 0 0">${undo.undone && undo.can_undo ? 'The user pressed Undo on this.' : 'Not undone.'}</p>` : ''}</div>` : ''}
       ${next ? `<h2>Asked next (within 2 min)</h2><p><a href="#eval/${next.id}">${esc((next.input || '').replace(/^<screen[\s\S]*?<\/screen>\s*/, '').slice(0, 200))}</a> <span class="faint">${dt(next.at)}</span></p>` : ''}`;
     m.querySelectorAll('[data-r]').forEach(b => b.onclick = async () => {
