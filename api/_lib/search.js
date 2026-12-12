@@ -6,6 +6,7 @@
 const { z } = require('zod');
 const { q, err } = require('./db');
 const O = require('./obs');
+const C = require('./credits');
 
 const APIFY = 'https://api.apify.com/v2';
 const DIM = 1024;                       // voyage-3.5-lite vector size
@@ -186,7 +187,7 @@ async function health(src, actor, ok, error, jobs) {
 
 // Starts a pull for one site. Asks only for what is missing (Gilad, 2026-12-04): jobs we already have stay in our database,
 // so a repeat search asks the site only for jobs posted since the last pull of this search. The first time: the whole window.
-async function startPull(src, s, windowDays, cap) {
+async function startPull(src, s, windowDays, cap, uid) {
   const site = SITES[src], key = runKey(src, s.en || s.he, s.city) + (src === 'linkedin' && s.lv ? `|lv${s.lv}` : '') + (src === 'linkedin' && s.wt ? `|wt${s.wt}` : ''), now = Date.now(), want = now - windowDays * 86400e3;
   const { rows: [old] } = await q(`select * from search_runs where key=$1`, [key]);
   if (old && (old.status === 'running' || old.status === 'saving') && now - new Date(old.started_at) < 10 * 60e3) return { key, started: false, status: 'running' };
@@ -213,6 +214,7 @@ async function startPull(src, s, windowDays, cap) {
   await q(`update search_runs set cap=$2, s=$3, tried=$4, gap=$5, runs = case when $5 then array_append(coalesce(runs, '{}'), $6::text) else array[$6::text] end,
       full_cap = case when $5 then full_cap else $2 end, full_items = case when $5 then full_items else null end where key=$1`,
     [key, cap ?? null, JSON.stringify(s), [actor.id], gap, d.data.id]);
+  await C.startRun(d.data.id, uid);
   O.log('info', 'apify', `${site.name} pull started: "${s.en}${s.he ? ' / ' + s.he : ''}" ${s.city || 'Israel'}, last ${pullDays.toFixed(1)} days (${actor.id})`, { run: d.data.id });
   return { key, started: true, status: 'running' };
 }
@@ -229,14 +231,14 @@ const siteCap = (src, cap, years) => { const c = src === 'linkedin' || !cap ? ca
 const levels = y => (y == null ? '' : y <= 1 ? '1,2' : y <= 3 ? '2,3' : y <= 5 ? '2,3,4' : '');
 
 // Starts all sites (one failing site does not stop the others).
-async function startPulls(s, windowDays, only, cap) {
+async function startPulls(s, windowDays, only, cap, uid) {
   // Each title gets its own LinkedIn search (like typing it on linkedin.com), so "A OR B" does not mix in unrelated posts.
   const jobs = [];
   for (const src of SITE_KEYS.filter(k => !only || only.includes(k))) {
     if (src === 'linkedin') for (const t of orParts(s.en).slice(0, 3)) jobs.push([src, { ...s, en: t.replace(/"/g, ''), lv: s.lv || levels(s.years) }]);
     else jobs.push([src, s]);
   }
-  return Promise.all(jobs.map(([src, x]) => startPull(src, x, windowDays, siteCap(src, cap, s.years)).catch(e => ({ key: null, src, error: e.message }))));
+  return Promise.all(jobs.map(([src, x]) => startPull(src, x, windowDays, siteCap(src, cap, s.years), uid).catch(e => ({ key: null, src, error: e.message }))));
 }
 
 // Checks a running pull. When it is done, saves its jobs. Safe to call many times.
@@ -257,6 +259,7 @@ async function checkPull(key) {
   if (d.status !== 'SUCCEEDED' && d.status !== 'TIMED-OUT' && !cut) {
     const why = ['READY', 'RUNNING'].includes(d.status) ? 'took too long' : d.status;
     await q(`update search_runs set status='failed', done_at=now(), cost_usd=$2, error=$3 where key=$1`, [key, cost, why]);
+    await C.endRun(r.run_id, cost);
     await health(r.source, r.actor, false, why);
     O.log('error', 'apify', `${site.name} pull failed (${why}): "${r.words}" (${r.actor})`, { run: r.run_id });
     return { status: 'failed' };
@@ -274,6 +277,7 @@ async function checkPull(key) {
       if (next && r.s) {
         try {
           const nd = await runActor(next, r.s, +r.window_days || 7, r.cap, r.source);
+          await C.endRun(r.run_id, cost); await C.startRun(nd.data.id, await C.runUser(r.run_id));
           await q(`update search_runs set actor=$2, run_id=$3, dataset_id=$4, status='running', started_at=now(), tried=array_append(coalesce(tried, '{}'), $2),
             runs=array_append(array_remove(coalesce(runs, '{}'), $5::text), $3::text) where key=$1`, [key, next.id, nd.data.id, nd.data.defaultDatasetId, r.run_id]);
           O.log('warn', 'apify', `${site.name}: ${r.actor} did not accept "${r.words}" (${clip(d.statusMessage, 120)}). Trying ${next.id}.`, { run: nd.data.id });
@@ -283,6 +287,7 @@ async function checkPull(key) {
     }
     const n = await saveListings(r.source, list, key, r.run_id);
     await q(`update search_runs set status='done', done_at=now(), items=$2, cost_usd=$3, full_items = case when gap then full_items else $2 end where key=$1`, [key, n, cost]);
+    await C.endRun(r.run_id, cost);
     // Items came back but none could be read: the scraper's output changed. Count it as a failure so the backup takes over.
     if (list.length && !n) await health(r.source, r.actor, false, `Got ${list.length} items but could not read any (fields changed?)`);
     else await health(r.source, r.actor, true, null, n);
@@ -306,6 +311,7 @@ async function stopPull(key) {
     n = await saveListings(r.source, Array.isArray(items) ? items : [], key, r.run_id);
   } catch (e) { O.log('warn', 'apify', `Stop: ${e.message}`, { run: r.run_id }); }
   await q(`update search_runs set status='stopped', done_at=now(), items=$2, cost_usd=$3, error='stopped by user' where key=$1`, [key, n, cost]);
+  await C.endRun(r.run_id, cost);
   O.log('info', 'apify', `${SITES[r.source]?.name || r.source} pull stopped by user: "${r.words}", kept ${n} jobs`, { run: r.run_id });
   return { status: 'stopped', items: n };
 }

@@ -1192,7 +1192,24 @@ const store={get:k=>{try{return localStorage.getItem(k)}catch{return null}},set:
 let GOOGLE_ON=false;
 async function api(path,body){
   const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
-  const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(d.error||'Could not reach the backend.'),{status:r.status});return d;
+  const d=await r.json().catch(()=>({}));
+  if(r.status===402&&d.code==='no_credits')noCredits(d.credits);
+  if(!r.ok)throw Object.assign(new Error(d.error||'Could not reach the backend.'),{status:r.status,code:d.code});return d;
+}
+/* Out of credits (monthly cap, Gilad 2026-12-12): any action that needs AI shows this card. Payments are not built yet. */
+const money=n=>'$'+(+n||0).toFixed(2);
+function noCredits(c){
+  openModal('This needs credits',`<div class="t2">You used all your credits for this month${c?` (${money(c.used)} of ${money(c.cap)})`:''}. Upgrade, or add credits to keep using the Agent and job search.</div>
+    <div class="row" style="margin-top:16px;gap:8px;display:flex"><button class="pbtn" data-buy="upgrade">Upgrade</button><button class="pbtn" data-buy="add">Add credits ($)</button></div>
+    <div class="foot" style="margin-top:10px">Credits start again on the 1st of next month.</div>`);
+  $('#mBody').querySelectorAll('[data-buy]').forEach(x=>x.onclick=()=>toast('Payments are coming soon.'));
+}
+function creditsHtml(c){
+  if(!c)return '<div class="t2">Could not load your credits.</div>';
+  const pct=c.cap>0?Math.min(100,Math.round(c.used/c.cap*100)):100;
+  return `<div class="t2"><b>${money(c.left)}</b> left of ${money(c.cap)} this month${c.out?' · out of credits':''}</div>
+    <div style="height:4px;border-radius:2px;background:rgba(255,255,255,.1);margin:8px 0 4px;max-width:320px"><div style="height:100%;width:${pct}%;border-radius:2px;background:${c.out?'#e5736b':'rgba(255,255,255,.6)'}"></div></div>
+    <div class="foot">Used ${money(c.used)}: AI ${money(c.ai)}, job site searches ${money(c.jobs)}. Starts again on the 1st.</div>`;
 }
 // Admin "view as user" (read only). Only the admin's browser has this; the user is never told.
 function showViewBar(u){const b=$('#viewbar');b.innerHTML=`Viewing as <b>${esc(u.email||u.name||u.id)}</b> · read only <a href="/api/view-as?exit=1">Exit</a>`;b.hidden=false}
@@ -1380,6 +1397,7 @@ function renderSettings(){
     <div class="lbl" style="margin-top:0">Auto-close</div>
     <div class="setrow">Move a job to Closed after <input id="closeDays" type="number" min="0" max="365" value="${d}"> days with no news.<button class="pbtn" id="saveClose">Save</button></div>
     <div class="foot" style="margin-top:6px">Counts from the last email, interview or move. 0 means never.</div>
+    ${REAL?`<div class="lbl">Credits</div><div id="credits"><div class="t2">Loading…</div></div>`:''}
     ${REAL?`<div class="lbl">Agent</div>
       <div class="logh"><div class="t2">Show a small pop-up when the Agent changes something on another page.</div>
       <button class="tgl${popOn()?' on':''}" id="popTog" role="switch" aria-checked="${popOn()}" aria-label="Agent pop-ups"><i></i></button></div>
@@ -1392,6 +1410,7 @@ function renderSettings(){
       <div class="coll${LOGST.open?' open':''}" id="logColl"><div><div id="logBody">${logHtml()}</div></div></div>
 `:''}`;
   $('#saveClose').onclick=saveClose;
+  if(REAL)api('/api/login').then(d=>{const el=$('#credits');if(el)el.innerHTML=creditsHtml(d.credits)}).catch(()=>{const el=$('#credits');if(el)el.innerHTML=creditsHtml(null)});
   if(REAL)$('#logTog').onclick=toggleLog;
   if(REAL){$('#alogTog').onclick=toggleALog;$('#popTog').onclick=e=>{const on=!popOn();store.set('jobimp-agent-pop',on?'on':'off');e.currentTarget.classList.toggle('on',on);e.currentTarget.setAttribute('aria-checked',on);toast(on?'Pop-ups on':'Pop-ups off')}}
 }

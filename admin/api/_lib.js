@@ -19,6 +19,8 @@ const SCHEMA = `
 alter table users add column if not exists last_seen timestamptz;
 alter table users add column if not exists disabled boolean not null default false;
 alter table users add column if not exists admin_note text;
+alter table users add column if not exists credit_cap numeric;
+create table if not exists spend (run_id text primary key, user_id text, at timestamptz not null default now(), usd numeric);
 create table if not exists user_days (user_id text not null, day date not null, primary key (user_id, day));
 create table if not exists ai_calls (
   id bigserial primary key, at timestamptz not null default now(), user_id text, agent text not null, model text,

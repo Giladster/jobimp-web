@@ -124,6 +124,9 @@ create table if not exists job_threads (
 alter table users add column if not exists last_seen timestamptz;
 alter table users add column if not exists disabled boolean not null default false;
 alter table users add column if not exists admin_note text;
+alter table users add column if not exists credit_cap numeric;
+create table if not exists spend (run_id text primary key, user_id text, at timestamptz not null default now(), usd numeric);
+create index if not exists spend_user on spend (user_id, at);
 -- One Gmail/Calendar catch-up per user at a time (two at once made duplicate jobs)
 alter table users add column if not exists sync_lock timestamptz;
 alter table users add column if not exists sync_again boolean not null default false;

@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const { q } = require('./db');
 const { gapi, getMessage, getMeta, GM, CAL } = require('./google');
 const { classify, hasKey } = require('./ai');
+const C = require('./credits');
 const { signValue } = require('./auth');
 
 /* ---------- dates in the user's time zone ---------- */
@@ -307,6 +308,7 @@ async function processEvents(user, events) {
 /* ---------- first import, step by step (called again and again by the app until done) ---------- */
 async function importStep(user) {
   if (!hasKey()) return { done: false, waiting: 'ai', read: 0, updates: 0 };
+  if (await C.out(user.id)) return { done: false, waiting: 'credits', read: 0, updates: 0 }; // out of credits: Gmail keeps the place
   if (!(await takeLock(user))) { const st = user.import_state || {}; return { done: false, busy: true, phase: st.phase || 'gmail', read: st.n || 0, updates: st.jobs || 0 }; }
   try { return await importStepLocked(await freshUser(user)); } finally { await dropLock(user); }
 }
@@ -370,6 +372,7 @@ async function catchUp(user, historyHint) {
 async function catchUpOnce(user, historyHint) {
   // No AI key yet: read nothing. Gmail keeps the place, so mail from now on is read once the key is set.
   if (!hasKey()) return 0;
+  if (await C.out(user.id)) return 0; // out of credits (monthly cap): read nothing now, Gmail keeps the place
   let n = 0;
   if (user.gmail_history) {
     const ids = []; let page = null, latest = user.gmail_history, gone = false;

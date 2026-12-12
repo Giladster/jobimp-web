@@ -7,6 +7,7 @@ const J = require('./_lib/jobops');
 const { hasKey } = require('./_lib/ai');
 const { linkOld } = require('./_lib/linkold');
 const O = require('./_lib/obs');
+const C = require('./_lib/credits');
 const M = require('./_lib/mailtext');
 
 const MODEL = 'claude-opus-5-5';
@@ -297,6 +298,7 @@ module.exports = A.handle(async (req, res) => {
     last.content = `<screen page="${clip(sc.view, 20)}"${sc.job ? ` job_id="${+sc.job}"` : ''}>\n${clip(sc.text, 5000)}\n<clickable>\n${refs}\n</clickable>\n</screen>\n\n${last.content}`;
   }
 
+  await C.need(user.id);
   if (!client) { const Anthropic = require('@anthropic-ai/sdk'); client = new Anthropic(); }
   const cfg = await O.agentConfig('agent', DEF(), user.id);
   const system = [{ type: 'text', text: cfg.prompt }, { type: 'text', text: context(user, jobs, removed, log, focus, mail), cache_control: { type: 'ephemeral' } }];

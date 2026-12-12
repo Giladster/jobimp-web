@@ -7,6 +7,7 @@ const { q, err } = require('./_lib/db');
 const A = require('./_lib/auth');
 const S = require('./_lib/search');
 const O = require('./_lib/obs');
+const C = require('./_lib/credits');
 const { hasKey } = require('./_lib/ai');
 const { norm } = require('./_lib/sync');
 
@@ -79,6 +80,7 @@ module.exports = A.handle(async (req, res) => {
     const words = clip(b.words, 500).trim();
     if (words.length < 2) throw err(400, 'Type what job you are looking for.');
     if (!hasKey()) throw err(503, 'The AI key is not set yet.');
+    await C.need(user.id);
     const t0 = Date.now();
     const windowDays = S.WINDOWS[b.window] || S.WINDOWS.week;
     const cap = String(b.cap) in S.CAPS ? S.CAPS[String(b.cap)] : 20;
@@ -93,7 +95,7 @@ module.exports = A.handle(async (req, res) => {
     const lv = f.fy === '4' ? '4' : null;
     let pulls = [], note = '';
     if (S.has('APIFY_TOKEN')) {
-      pulls = await S.startPulls({ en: p.linkedin_keywords || words, he: p.hebrew_keywords || '', city: p.city || '', terms: (p.title_words || []).slice(0, 3), years: p.max_years ?? null, wt, lv }, windowDays, null, cap);
+      pulls = await S.startPulls({ en: p.linkedin_keywords || words, he: p.hebrew_keywords || '', city: p.city || '', terms: (p.title_words || []).slice(0, 3), years: p.max_years ?? null, wt, lv }, windowDays, null, cap, user.id);
       const bad = [...new Set(pulls.filter(x => x.error).map(x => S.SITES[x.src].name))];
       if (bad.length) note = `${bad.join(' and ')} ${bad.length > 1 ? 'are' : 'is'} not answering right now. Showing saved jobs from ${bad.length > 1 ? 'them' : 'it'}.`;
     } else note = 'Job sites are not connected yet. Showing saved jobs.';

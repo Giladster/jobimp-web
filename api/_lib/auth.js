@@ -151,7 +151,7 @@ function handle(fn) {
     try { if (!(await viewGate(req, res))) await fn(req, res); }
     catch (e) {
       if (!e.status) { console.error(e); O.log('error', 'api', e.message || String(e), { stack: String(e.stack || '').slice(0, 3000) }); }
-      if (!res.headersSent) res.status(e.status || 500).json({ error: e.status ? e.message : 'Something went wrong on the server.' });
+      if (!res.headersSent) res.status(e.status || 500).json({ error: e.status ? e.message : 'Something went wrong on the server.', ...(e.code ? { code: e.code } : {}), ...(e.credits ? { credits: e.credits } : {}) });
     }
   });
 }
