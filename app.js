@@ -1170,6 +1170,8 @@ async function api(path,body){
   const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
   const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(d.error||'Could not reach the backend.'),{status:r.status});return d;
 }
+// Admin "view as user" (read only). Only the admin's browser has this; the user is never told.
+function showViewBar(u){const b=$('#viewbar');b.innerHTML=`Viewing as <b>${esc(u.email||u.name||u.id)}</b> · read only <a href="/api/view-as?exit=1">Exit</a>`;b.hidden=false}
 function signOut(){store.del('jobimp-token');store.del('jobimp-account');api('/api/login',{logout:true}).catch(()=>{})}
 async function openReal(){
   const d=await api('/api/jobs');loadReal(d);startApp();
@@ -1192,7 +1194,7 @@ document.addEventListener('click',e=>{if(e.target.closest('[data-switch]')){sign
 (async function autoLogin(){
   const msg={connected:'',denied:'Google sign-in was canceled.',failed:'Google sign-in did not work. Try again.',taken:'That Google account is already used by another JobImp account.',off:'Google sign-in is not set up yet.'};
   const gq=new URLSearchParams(location.search).get('google');if(gq)history.replaceState(null,'',location.pathname);
-  let me=null;try{const d=await api('/api/login');me=d.user;GOOGLE_ON=!!d.google}catch{}
+  let me=null;try{const d=await api('/api/login');me=d.user;GOOGLE_ON=!!d.google;if(d.viewing&&me)showViewBar(me)}catch{}
   if(gq&&msg[gq])toast(msg[gq]);
   try{
     if(me){await openReal();if(gq==='connected')toast('Gmail connected. Reading your job emails…');return}

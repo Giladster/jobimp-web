@@ -343,6 +343,19 @@ const OPS = {
     ]);
     return { user: u, jobs, counts: c };
   },
+  // "View as user": a 10-minute pass for the main app (read only there). Every view is saved; only admins see the list.
+  async view_as(b, req) {
+    const id = str(b.id, 100);
+    const { rows: [u] } = await q(`select id from users where id = $1`, [id]);
+    if (!u) throw err(404, 'No such user.');
+    const secret = process.env.ADMIN_SSO_SECRET;
+    if (!secret) throw err(503, 'ADMIN_SSO_SECRET is not set in this project yet.');
+    const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || null;
+    await q(`insert into admin_views (user_id, ip) values ($1, $2)`, [id, ip]);
+    const exp = String(Date.now() + 10 * 60e3), uB = Buffer.from(id, 'utf8').toString('base64url');
+    const sig = require('crypto').createHmac('sha256', secret).update('view-as:' + exp + '.' + uB).digest('base64url');
+    return { url: `${L.MAIN()}/api/view-as?t=${exp}.${uB}.${sig}` };
+  },
   async user_update(b) {
     const id = str(b.id, 100);
     const { rowCount } = await q(`update users set name = $2, close_days = $3, disabled = $4, admin_note = $5 where id = $1`,
@@ -360,6 +373,7 @@ const OPS = {
     if (k === 'emails') return { rows: (await q(`select id, at, src, item_at, sender, subject, result from ai_log where user_id = $1${W()} order by id desc limit $2 offset $3`, [id, limit, offset])).rows };
     if (k === 'ai') return { rows: (await q(`select c.id, c.at, c.agent, c.model, c.input, c.output, c.input_tokens, c.output_tokens, ${COST} as cost, c.ms, c.ok, c.error from ai_calls c ${PJ} where c.user_id = $1${W('c.')} order by c.id desc limit $2 offset $3`, [id, limit, offset])).rows };
     if (k === 'logs') return { rows: (await q(`select id, at, level, source, msg, meta from app_logs where user_id = $1${W()} order by id desc limit $2 offset $3`, [id, limit, offset])).rows };
+    if (k === 'views') return { rows: (await q(`select id, at, ip from admin_views where user_id = $1${W()} order by id desc limit $2 offset $3`, [id, limit, offset])).rows };
     if (k === 'undo') return { rows: (await q(`select id, at, label, ask, undone from agent_undo where user_id = $1${W()} order by id desc limit $2 offset $3`, [id, limit, offset])).rows };
     throw err(400, 'Unknown list.');
   },
@@ -530,5 +544,5 @@ module.exports = L.handle(async (req, res) => {
   const b = await L.body(req);
   const fn = Object.prototype.hasOwnProperty.call(OPS, b.op) ? OPS[b.op] : null;
   if (!fn) throw err(400, 'Unknown request.');
-  return res.status(200).json(await fn(b));
+  return res.status(200).json(await fn(b, req));
 });

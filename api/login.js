@@ -8,9 +8,11 @@ module.exports = A.handle(async (req, res) => {
   if (req.method === 'GET') {
     const uid = A.sessionUser(req);
     let user = null;
-    if (uid) { const { rows } = await q('select id, name from users where id=$1', [uid]); user = rows[0] || null; }
+    const view = A.readView(req);
+    if (uid) { const { rows } = await q('select id, name, google_email from users where id=$1', [uid]); user = rows[0] ? { id: rows[0].id, name: rows[0].name } : null; if (view && rows[0]) user.email = rows[0].google_email || ''; }
     // flags = feature switches set in the admin app (on/off, or only some users).
-    return res.status(200).json({ user, google: G.configured(), flags: await O.flagsFor(user?.id) });
+    // viewing = an admin is looking at this account (read only). Only the admin's own browser gets this.
+    return res.status(200).json({ user, google: G.configured(), flags: await O.flagsFor(user?.id), viewing: !!(view && user) });
   }
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST' });
   const b = await A.body(req);
