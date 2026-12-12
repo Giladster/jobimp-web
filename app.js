@@ -273,16 +273,17 @@ function renderJobs(){
   const def=jobsDefault(),star=m=>`<button class="vstar${def===m?' on':''}" data-vdef="${m}" title="${def===m?'Your default view':'Make '+(m==='list'?'List':'Board')+' my default view'}" aria-label="${def===m?'Your default view':'Make this my default view'}">${def===m?'★':'☆'}</button>`;
   let h=`<div class="ph jph"><h1>My jobs</h1><button class="addj" data-addjob>${I(IC_PLUS)}Add job</button></div>
   <div class="vctl"><div class="vrow"><span class="vlab">Show as</span><div class="seg sm"><button class="${jobsMode==='list'?'on':''}" data-mode="list">${I(IC_LIST)}List</button><button class="${jobsMode==='board'?'on':''}" data-mode="board">${I(IC_BOARD)}Board</button></div>${star(jobsMode)}</div>
-  ${jobsMode==='board'?`<div class="vrow"><span class="vlab">Group by</span><div class="seg sm">${[['status','Status'],['step','Step']].map(([k,l])=>`<button class="${boardBy===k?'on':''}" data-bby="${k}">${l}</button>`).join('')}</div><span class="vstar sp"></span></div>`:''}</div>`;
+  ${jobsMode==='board'?`<div class="vrow"><span class="vlab">Group by</span><div class="seg sm">${[['status','Status'],['step','Step']].map(([k,l])=>`<button class="${boardBy===k?'on':''}" data-bby="${k}">${l}</button>`).join('')}</div><span class="vstar sp"></span></div>`:''}
+  ${jobsMode==='board'&&boardBy==='step'?`<div class="vrow"><button class="addcol top" data-cadd>${I(IC_PLUS)}Add column</button><span class="vstar sp"></span></div>`:''}</div>`;
   if(jobsMode==='board'){
     if(boardBy==='step'){
       const act=jobs.filter(j=>j.status==='interview'||j.status==='offer');
       // Columns: drag a title to reorder, ✕ removes an empty one, + Column adds one. "i" = a step only some jobs have.
       const cols=boardCols(act);
-      h+=`<div class="cols" style="grid-template-columns:repeat(${cols.length},minmax(160px,1fr)) 96px">${cols.map(s=>{const js=act.filter(j=>(curStep(j)||'hr')===s),only=!DEFCOLS.includes(s)&&js.length?'Only at '+[...new Set(js.map(j=>j.co))].join(', '):'';
+      h+=`<div class="cols" style="grid-template-columns:repeat(${cols.length},minmax(160px,1fr))">${cols.map(s=>{const js=act.filter(j=>(curStep(j)||'hr')===s),only=!DEFCOLS.includes(s)&&js.length?'Only at '+[...new Set(js.map(j=>j.co))].join(', '):'';
        return`<div class="col" data-drop="step:${esc(s)}"><h4 class="ch" data-cdrag="${esc(s)}" title="Drag to move this column"><span class="cn">${esc(stepName(s))}</span>${only?`<button class="ci" data-ci="${esc(only)}" title="${esc(only)}" aria-label="${esc(only)}">i</button>`:''}<span class="c">${js.length}</span><button class="cx" data-cdel="${esc(s)}" title="Remove column" aria-label="Remove ${esc(stepName(s))} column">✕</button></h4>
        ${js.map(j=>{const g=jobSteps(j),c=curIdx(g);return`<button class="kc" data-open="${j.id}" data-drag="${j.id}"><div class="co">${esc(j.co)}</div><div class="rl">${esc(j.role)}</div>
-       <div class="ft"><span class="acc">${esc(j.next?j.next.split(',')[0]:c>=0?g[c].name+' · '+g[c].date.split(' – ').pop():'')}</span></div></button>`}).join('')||'<div class="kempty">None yet</div>'}</div>`}).join('')}<div class="col addc"><button class="addcol" data-cadd>${I(IC_PLUS)}Column</button></div></div>
+       <div class="ft"><span class="acc">${esc(j.next?j.next.split(',')[0]:c>=0?g[c].name+' · '+g[c].date.split(' – ').pop():'')}</span></div></button>`}).join('')||'<div class="kempty">None yet</div>'}</div>`}).join('')}</div>
        <div class="note" style="margin-top:14px">Jobs in process, by the step they are at. Drag a card to fix its step, or a column title to move the column. The Agent moves cards when new emails or invites come in.</div>`;
     }else{
     h+=`<div class="cols">${ST.map(s=>{const js=jobs.filter(j=>j.status===s);return`<div class="col" data-drop="${s}"><h4>${s==='saved'?`<span class="bm" title="Saved">${I(IC_BOOKMARK)}</span>`:`<span class="st ${s}">${SL[s]}</span>`}<span class="c">${js.length}</span></h4>
@@ -332,7 +333,7 @@ function stepKey(v){v=String(v||'').trim().replace(/\s+/g,' ').slice(0,30);if(!v
   v=v.charAt(0).toUpperCase()+v.slice(1);return STEP_RE.test(v)?v:null}
 // Board columns "by step": yours (order, removed, added) or the usual order. A custom step shows up while a job in process is at it.
 const colCfg=()=>{if(REAL)return SETTINGS.cols||{};try{return JSON.parse(store.get('jobimp-cols')||'{}')}catch{return {}}};
-function colBase(){const c=colCfg(),b=(c.order?.length?c.order:DEFCOLS).slice();DEFCOLS.forEach(s=>{if(!b.includes(s))b.push(s)});return b}
+function colBase(){const c=colCfg(),b=(c.order?.length?c.order:DEFCOLS).slice();[...DEFCOLS,...(c.added||[])].forEach(s=>{if(!b.includes(s))b.push(s)});return b}
 function boardCols(act){
   const c=colCfg(),hid=new Set(c.hidden||[]),add=new Set(c.added||[]),used=new Set(act.map(j=>curStep(j)||'hr'));
   const cols=colBase().filter(s=>used.has(s)||(!hid.has(s)&&(DEFCOLS.includes(s)||add.has(s))));
