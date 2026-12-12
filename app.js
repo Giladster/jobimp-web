@@ -246,7 +246,7 @@ function addJobForm(){
     <label>Job link (optional)<input id="ajLink" type="url" placeholder="https://"></label>
     <label>Email to watch (optional)<input id="ajMail" type="email" placeholder="recruiter@company.com or company.com"><span class="hint">Emails from or to this address are added to this job.</span></label>
     <div><div class="flab">Status</div>${chips('ajSt',ST.map(s=>[s,SL[s]]),st)}</div>
-    <div id="ajSpBox" hidden><div class="flab">Current step</div>${chips('ajSp',BSTEPS.map(s=>[s,STEPL[s]]),sp)}</div>
+    <div id="ajSpBox" hidden><div class="flab">Current step</div>${chips('ajSp',boardCols(actJobs()).map(s=>[s,stepName(s)]),sp)}</div>
     <button class="pbtn pri" id="ajGo">Add job</button></div>`);
   const pick=(id,fn)=>$('#'+id).onclick=e=>{const c=e.target.closest('.chip');if(!c)return;$('#'+id).querySelectorAll('.chip').forEach(x=>x.setAttribute('aria-pressed',x===c));fn(c.dataset.v)};
   pick('ajSt',v=>{st=v;$('#ajSpBox').hidden=v!=='interview'});pick('ajSp',v=>sp=v);
@@ -255,10 +255,10 @@ function addJobForm(){
     const co=$('#ajCo').value.trim(),role=$('#ajRole').value.trim(),link=$('#ajLink').value.trim(),contact=$('#ajMail').value.trim();
     if(!co){toast('Company is needed');return}
     if(link&&!/^https?:\/\/\S+$/i.test(link)){toast('The link should start with https://');return}
-    if(!REAL){const j=addJob({co,role:role||'Role not named',loc:'',src:'Manual'},'Added by you');j.status=st;if(st==='interview'){j.tl.unshift([dlab(TODAY),STEPL[sp],{s:'you',id:'',t:sp}])}
+    if(!REAL){const j=addJob({co,role:role||'Role not named',loc:'',src:'Manual'},'Added by you');j.status=st;if(st==='interview'){j.tl.unshift([dlab(TODAY),stepName(sp),{s:'you',id:'',t:sp}])}
       closeModal();jobTab=st;render();toast(`${co} added`);return}
     try{$('#ajGo').disabled=true;
-      const r=await api('/api/jobs',{op:'add',co,role,link,contact,status:st,step:st==='interview'?sp:null,stepText:STEPL[sp],day:localIso(TODAY)});
+      const r=await api('/api/jobs',{op:'add',co,role,link,contact,status:st,step:st==='interview'?sp:null,stepText:stepName(sp),day:localIso(TODAY)});
       closeModal();await pull(true);jobTab=st;const j=jobs.find(x=>x.id===r.id);if(j)openJob(j.id);else render();toast(`${co} added`)}
     catch(x){$('#ajGo').disabled=false;toast(x.message||'Could not add the job.')}};
 }
@@ -277,14 +277,17 @@ function renderJobs(){
   if(jobsMode==='board'){
     if(boardBy==='step'){
       const act=jobs.filter(j=>j.status==='interview'||j.status==='offer');
-      h+=`<div class="cols">${BSTEPS.map(s=>{const js=act.filter(j=>(curStep(j)||'hr')===s);return`<div class="col" data-drop="step:${s}"><h4>${STEPL[s]}<span class="c">${js.length}</span></h4>
+      // Columns: drag a title to reorder, ✕ removes an empty one, + Column adds one. "i" = a step only some jobs have.
+      const cols=boardCols(act);
+      h+=`<div class="cols" style="grid-template-columns:repeat(${cols.length},minmax(160px,1fr)) 96px">${cols.map(s=>{const js=act.filter(j=>(curStep(j)||'hr')===s),only=!DEFCOLS.includes(s)&&js.length?'Only at '+[...new Set(js.map(j=>j.co))].join(', '):'';
+       return`<div class="col" data-drop="step:${esc(s)}"><h4 class="ch" data-cdrag="${esc(s)}" title="Drag to move this column"><span class="cn">${esc(stepName(s))}</span>${only?`<button class="ci" data-ci="${esc(only)}" title="${esc(only)}" aria-label="${esc(only)}">i</button>`:''}<span class="c">${js.length}</span><button class="cx" data-cdel="${esc(s)}" title="Remove column" aria-label="Remove ${esc(stepName(s))} column">✕</button></h4>
        ${js.map(j=>{const g=jobSteps(j),c=curIdx(g);return`<button class="kc" data-open="${j.id}" data-drag="${j.id}"><div class="co">${esc(j.co)}</div><div class="rl">${esc(j.role)}</div>
-       <div class="ft"><span class="acc">${esc(j.next?j.next.split(',')[0]:c>=0?g[c].name+' · '+g[c].date.split(' – ').pop():'')}</span></div></button>`}).join('')||'<div class="kempty">None yet</div>'}</div>`}).join('')}</div>
-       <div class="note" style="margin-top:14px">Jobs in process, by the step they are at. Drag a card to fix its step. The Agent moves cards when new emails or invites come in.</div>`;
+       <div class="ft"><span class="acc">${esc(j.next?j.next.split(',')[0]:c>=0?g[c].name+' · '+g[c].date.split(' – ').pop():'')}</span></div></button>`}).join('')||'<div class="kempty">None yet</div>'}</div>`}).join('')}<div class="col addc"><button class="addcol" data-cadd>${I(IC_PLUS)}Column</button></div></div>
+       <div class="note" style="margin-top:14px">Jobs in process, by the step they are at. Drag a card to fix its step, or a column title to move the column. The Agent moves cards when new emails or invites come in.</div>`;
     }else{
     h+=`<div class="cols">${ST.map(s=>{const js=jobs.filter(j=>j.status===s);return`<div class="col" data-drop="${s}"><h4>${s==='saved'?`<span class="bm" title="Saved">${I(IC_BOOKMARK)}</span>`:`<span class="st ${s}">${SL[s]}</span>`}<span class="c">${js.length}</span></h4>
      ${js.map(j=>`<button class="kc" data-open="${j.id}" data-drag="${j.id}"><div class="co">${esc(j.co)}</div><div class="rl">${esc(j.role)}</div>
-     <div class="ft"><span>${j.next?j.next.split(',')[0]:s==='interview'&&curStep(j)?STEPL[curStep(j)]:j.days!=null&&s!=='closed'?j.days+'d since applied':s==='saved'?'Not applied':closedWhy(j)}</span></div>${delBtn(j)}</button>`).join('')||'<div class="kempty">Empty</div>'}</div>`}).join('')}</div>
+     <div class="ft"><span>${j.next?j.next.split(',')[0]:s==='interview'&&curStep(j)?esc(stepName(curStep(j))):j.days!=null&&s!=='closed'?j.days+'d since applied':s==='saved'?'Not applied':closedWhy(j)}</span></div>${delBtn(j)}</button>`).join('')||'<div class="kempty">Empty</div>'}</div>`}).join('')}</div>
      <div class="note" style="margin-top:14px">Click a card to open it. Its agent opens on the right.</div>`;}
   }else{
     let js=jobs.filter(j=>j.status===jobTab);
@@ -292,7 +295,7 @@ function renderJobs(){
     if(jobTab==='interview'){
       const cnt={};js.forEach(j=>{const c=curStep(j)||'hr';cnt[c]=(cnt[c]||0)+1});
       if(stepFilter&&!cnt[stepFilter])stepFilter=null;
-      h+=`<div class="lbl">Where they are now</div><div class="scount">${BSTEPS.map(s=>`<button class="${cnt[s]?'':'zero'}${stepFilter===s?' on':''}" data-sf="${s}"${cnt[s]?'':' disabled'}><b>${cnt[s]||0}</b><span>${STEPL[s]}</span></button>`).join('')}</div>`;
+      h+=`<div class="lbl">Where they are now</div><div class="scount">${boardCols(js).map(s=>`<button class="${cnt[s]?'':'zero'}${stepFilter===s?' on':''}" data-sf="${esc(s)}"${cnt[s]?'':' disabled'}><b>${cnt[s]||0}</b><span>${esc(stepName(s))}</span></button>`).join('')}</div>`;
       if(stepFilter)js=js.filter(j=>(curStep(j)||'hr')===stepFilter);
     }
     h+=`${js.length?`<div class="list" style="margin-top:4px">${js.map(j=>`<button class="row" data-open="${j.id}" data-drag="${j.id}">${av(j.co)}<div class="txt"><div class="t1">${esc(j.co)}</div><div class="t2">${esc(j.role)}${j.loc?' · '+esc(j.loc):''}</div>${j.next?`<div class="next">${j.next}</div>`:''}</div>
@@ -307,13 +310,74 @@ $('#page').addEventListener('click',e=>{
   const vd=e.target.closest('[data-vdef]');if(vd){store.set('jobimp-jobs-view',vd.dataset.vdef);toast(`${vd.dataset.vdef==='list'?'List':'Board'} is now your default view`);renderJobs();return}
   if(e.target.closest('[data-addjob]')){addJobForm();return}
   const bb=e.target.closest('[data-bby]');if(bb){boardBy=bb.dataset.bby;renderJobs();return}
+  if(e.target.closest('[data-cadd]')){addColForm();return}
+  const cx=e.target.closest('[data-cdel]');if(cx){removeCol(cx.dataset.cdel);return}
+  const ci=e.target.closest('[data-ci]');if(ci){toast(ci.dataset.ci);return}
   const sf=e.target.closest('[data-sf]');if(sf){stepFilter=stepFilter===sf.dataset.sf?null:sf.dataset.sf;renderJobs();return}
   const s=e.target.closest('[data-s]');if(s){jobTab=s.dataset.s;stepFilter=null;renderJobs()}
 });
 
 /* hiring steps: each timeline entry belongs to one stage. The Agent sets it; older entries are guessed from their text. */
-const STEPS=['applied','hr','test','present','manager','references','offer'],BSTEPS=['hr','test','present','manager','references','offer'];
-const STEPL={applied:'Applied',hr:'HR call',test:'Test',present:'Presentation',manager:'Manager',references:'References',offer:'Offer'};
+// A step is a usual one (below) or a custom name some jobs have (LeetCode, Group dynamics, CEO interview...).
+const STEPS=['applied','hr','test','present','manager','final','references','offer'],DEFCOLS=['hr','manager','test','present','final','references','offer'];
+const STEPL={applied:'Applied',hr:'HR call',test:'Test',present:'Presentation',manager:'Manager',final:'Final HR',references:'References',offer:'Offer'};
+const stepName=s=>STEPL[s]||s;
+const STEP_RE=/^[\p{L}\p{N}][\p{L}\p{N} &/+.'-]{0,29}$/u;
+// Custom step names in use: in any job's timeline or a column you added.
+function customSteps(){const o=new Set(colCfg().added||[]);jobs.forEach(j=>(j.tl0||j.tl||[]).forEach(t=>{const v=t[2]?.t;if(v&&v!=='-'&&v!=='?'&&!STEPL[v])o.add(v)}));return [...o]}
+// A typed name: a usual step, a custom one you already have (any case), or a new one.
+function stepKey(v){v=String(v||'').trim().replace(/\s+/g,' ').slice(0,30);if(!v)return null;const l=v.toLowerCase();
+  const k=STEPS.find(x=>x===l||STEPL[x].toLowerCase()===l);if(k)return k;
+  const c=customSteps().find(x=>x.toLowerCase()===l);if(c)return c;
+  v=v.charAt(0).toUpperCase()+v.slice(1);return STEP_RE.test(v)?v:null}
+// Board columns "by step": yours (order, removed, added) or the usual order. A custom step shows up while a job in process is at it.
+const colCfg=()=>{if(REAL)return SETTINGS.cols||{};try{return JSON.parse(store.get('jobimp-cols')||'{}')}catch{return {}}};
+function colBase(){const c=colCfg(),b=(c.order?.length?c.order:DEFCOLS).slice();DEFCOLS.forEach(s=>{if(!b.includes(s))b.push(s)});return b}
+function boardCols(act){
+  const c=colCfg(),hid=new Set(c.hidden||[]),add=new Set(c.added||[]),used=new Set(act.map(j=>curStep(j)||'hr'));
+  const cols=colBase().filter(s=>used.has(s)||(!hid.has(s)&&(DEFCOLS.includes(s)||add.has(s))));
+  for(const j of act){const s=curStep(j)||'hr';if(cols.includes(s))continue;
+    // Put it after the column of the step this job had before it, else before Final HR / References / Offer.
+    const g=jobSteps(j).filter(x=>x.s!=='applied').map(x=>x.s);let at=-1;
+    for(let k=g.lastIndexOf(s)-1;k>=0&&at<0;k--){const p=cols.indexOf(g[k]);if(p>=0)at=p+1}
+    if(at<0){const f=['final','references','offer'].map(x=>cols.indexOf(x)).filter(p=>p>=0);at=f.length?Math.min(...f):cols.length}
+    cols.splice(at,0,s)}
+  return cols;
+}
+async function saveCols(c,msg){
+  if(REAL){SETTINGS.cols=c;renderJobs();try{const r=await api('/api/jobs',{op:'cols',cols:c});SETTINGS.cols=r.cols;if(msg)toast(msg)}catch(x){toast(x.message||'Could not save.')}}
+  else{store.set('jobimp-cols',JSON.stringify(c));renderJobs();if(msg)toast(msg)}
+}
+// The order you see now first, then the rest (kept for when a column shows up again).
+const colOrder=shown=>[...shown,...colBase().filter(s=>!shown.includes(s))];
+const actJobs=()=>jobs.filter(j=>j.status==='interview'||j.status==='offer');
+function removeCol(s){
+  const n=actJobs().filter(j=>(curStep(j)||'hr')===s).length;
+  if(n){toast(`Move the ${n>1?n+' jobs':'job'} out of ${stepName(s)} first`);return}
+  const c=colCfg(),shown=boardCols(actJobs()).filter(x=>x!==s);
+  saveCols({order:colOrder(shown),hidden:[...new Set([...(c.hidden||[]),s])],added:(c.added||[]).filter(x=>x!==s)},`${stepName(s)} removed`);
+}
+function addColForm(){
+  const shown=boardCols(actJobs()),sug=[...DEFCOLS,...customSteps()].filter(s=>!shown.includes(s));
+  openModal('Add a column',`<div class="edf"><label>Step name<input id="acN" maxlength="30" placeholder="e.g. LeetCode, Group dynamics, CEO interview"></label>
+    ${sug.length?`<div><div class="flab">Or pick one</div><div class="chips" id="acS">${sug.map(s=>`<button type="button" class="chip" data-v="${esc(s)}">${esc(stepName(s))}</button>`).join('')}</div></div>`:''}
+    <button class="pbtn pri" id="acGo">Add column</button></div>`);
+  setTimeout(()=>$('#acN')?.focus(),60);
+  const go=v=>{const s=stepKey(v);if(!s){toast('Use letters and numbers, up to 30');return}
+    const c=colCfg(),now=boardCols(actJobs());if(!now.includes(s))now.push(s);
+    closeModal();saveCols({order:colOrder(now),hidden:(c.hidden||[]).filter(x=>x!==s),added:DEFCOLS.includes(s)?(c.added||[]):[...new Set([...(c.added||[]),s])]},`${stepName(s)} added`)};
+  $('#acS')&&($('#acS').onclick=e=>{const b=e.target.closest('.chip');if(b)go(b.dataset.v)});
+  $('#acGo').onclick=()=>go($('#acN').value);$('#acN').onkeydown=e=>{if(e.key==='Enter')go($('#acN').value)};
+}
+function moveCol(s,to,after){
+  const shown=boardCols(actJobs()).filter(x=>x!==s);let i=shown.indexOf(to);if(i<0)return;if(after)i++;shown.splice(i,0,s);
+  const c=colCfg();saveCols({order:colOrder(shown),hidden:c.hidden||[],added:c.added||[]});
+}
+// Step picker for the forms: usual steps, your custom ones, or a new name.
+function stepSelect(id,s,extra){const list=[...STEPS,...customSteps()];if(s&&s!=='?'&&!list.includes(s))list.push(s);
+  return `<select id="${id}" onchange="this.parentNode.nextElementSibling.hidden=this.value!=='+'">${list.map(x=>`<option value="${esc(x)}"${x===s||(s==='?'&&x==='manager')?' selected':''}>${esc(stepName(x))}</option>`).join('')}${extra||''}<option value="+">New step…</option></select>`}
+const newStepBox=id=>`<label hidden>New step name<input id="${id}" maxlength="30" placeholder="e.g. LeetCode, Group dynamics"></label>`;
+function readPick(sel,inp){const v=$('#'+sel).value;if(v!=='+')return v;return stepKey($('#'+inp).value)}
 const APP_LINE=/^(Moved to |Closed|Saved for later|Added |Role changed|Company changed)/;
 function guessStep(x){x=String(x);
   if(APP_LINE.test(x)||/cancel|reschedul|remind|moved|confirm|shared|follow|thank|declin|withdr|replied|answer|asked|reject|unfortunately|no news|\bnot\b/i.test(x))return null;
@@ -331,7 +395,7 @@ const dlab=d=>d.toLocaleDateString('en-US',{month:'short',day:'numeric'});
 // Group the timeline into steps, oldest first. Repeats in a row join one step ("Manager ×3"); small updates ride along with the step before them.
 function jobSteps(j){
   // Same day: earlier stages first (an HR call before the manager interview), small updates after the step.
-  const rk=s=>s==null?99:s==='?'?2.5:STEPS.indexOf(s);
+  const rk=s=>s==null?99:s==='?'?2.5:STEPS.includes(s)?STEPS.indexOf(s):4.5;
   const ev=j.tl.map((t,k)=>({t,k,d:t[2]?.d?new Date(t[2].d+'T00:00:00'):tlDate(t[0]),s:stepOf(t)})).filter(e=>e.d).sort((a,b)=>a.d-b.d||rk(a.s)-rk(b.s)||b.k-a.k);
   const g=[];let cur=null;const pre=[];
   for(const e of ev){
@@ -342,7 +406,7 @@ function jobSteps(j){
     else{cur={s,start:e.d,end:e.d,items:[e],days:new Set(n?[+e.d]:[])};g.push(cur)}
   }
   if(g.length)g[0].items.unshift(...pre);
-  g.forEach(x=>{x.name=STEPL[x.s];x.fut=x.start>TODAY;
+  g.forEach(x=>{x.name=stepName(x.s);x.fut=x.start>TODAY;
     x.date=+x.start===+x.end?dlab(x.start):dlab(x.start)+' – '+dlab(x.end)});
   return g;
 }
@@ -357,37 +421,37 @@ function miniSteps(j){
 // Steps you add, change or remove by hand.
 function stepForm(t,del){
   const d=t?tlDate(t[0])||TODAY:TODAY,s=t?stepOf(t):'hr';
-  return `<div class="edf"><label>Step<select id="spT">${STEPS.map(x=>`<option value="${x}"${x===s||(s==='?'&&x==='manager')?' selected':''}>${STEPL[x]}</option>`).join('')}<option value="-"${t&&!s?' selected':''}>Not a step (just an update)</option></select></label>
+  return `<div class="edf"><label>Step${stepSelect('spT',s,`<option value="-"${t&&!s?' selected':''}>Not a step (just an update)</option>`)}</label>${newStepBox('spN')}
     <label>Date<input id="spD" type="date" value="${localIso(d)}"></label>
     <label>Note<input id="spX" maxlength="60" value="${t?esc(t[1].replace(/\s*\((done|today|coming up)\)$/,'')):''}" placeholder="e.g. Call with the team lead"></label>
     <button class="pbtn pri" id="spSave">Save</button>${del?`<button class="link danger" id="spDel">Remove this step</button>`:''}</div>`;
 }
 function readStep(old){
-  const t=$('#spT').value,ds=$('#spD').value;const d=ds?new Date(ds+'T00:00:00'):TODAY;
-  const x=$('#spX').value.trim()||(t==='-'?'Update':STEPL[t]);
+  const t=readPick('spT','spN'),ds=$('#spD').value;const d=ds?new Date(ds+'T00:00:00'):TODAY;if(!t){toast('Name the new step');return null}
+  const x=$('#spX').value.trim()||(t==='-'?'Update':stepName(t));
   const m={...(old?.[2]||{s:'you',id:''}),t};if(m.s!=='you')m.u=1;delete m.d;return [dlab(d),x,m];
 }
 function sortTl(j){j.tl0.sort((a,b)=>(tlDate(b[0])||0)-(tlDate(a[0])||0))}
 function afterStepEdit(j,msg){refreshTime();saveJob(j);render();toast(msg)}
 function addStep(j){
   openModal('Add a step',stepForm(null,false));
-  $('#spSave').onclick=()=>{const e=readStep(null);j.tl0=j.tl0||j.tl;j.tl0.unshift(e);sortTl(j);if(!REAL)j.tl=j.tl0;
+  $('#spSave').onclick=()=>{const e=readStep(null);if(!e)return;j.tl0=j.tl0||j.tl;j.tl0.unshift(e);sortTl(j);if(!REAL)j.tl=j.tl0;
     if(e[2].t!=='-'&&j.status!=='closed'&&j.status!=='offer')j.status=e[2].t==='offer'?'offer':'interview';closeModal();afterStepEdit(j,'Step added')};
 }
 function editStep(j,k){
   const tl=j.tl0||j.tl,t=tl[k];if(!t)return;
   openModal('Edit step',stepForm(t,true));
-  $('#spSave').onclick=()=>{tl[k]=readStep(t);sortTl(j);if(!REAL)j.tl=tl;closeModal();afterStepEdit(j,'Saved')};
+  $('#spSave').onclick=()=>{const e=readStep(t);if(!e)return;tl[k]=e;sortTl(j);if(!REAL)j.tl=tl;closeModal();afterStepEdit(j,'Saved')};
   $('#spDel').onclick=()=>{tl.splice(k,1);if(!REAL)j.tl=tl;closeModal();afterStepEdit(j,'Step removed')};
 }
 // A whole step (a dot on the timeline): change its name or date, or remove it with everything under it.
 function editGroup(j,i){
   const x=jobSteps(j)[i];if(!x)return;const tl=j.tl0||j.tl;
-  openModal('Edit step',`<div class="edf"><label>Step<select id="sgT">${STEPS.map(v=>`<option value="${v}"${v===x.s?' selected':''}>${STEPL[v]}</option>`).join('')}</select></label>
+  openModal('Edit step',`<div class="edf"><label>Step${stepSelect('sgT',x.s)}</label>${newStepBox('sgN')}
     <label>Date<input id="sgD" type="date" value="${localIso(x.start)}"></label>
     <div class="hint">${x.items.length>1?`Changes all ${x.items.length} emails and invites in this step.`:'Changes the email or invite in this step.'}</div>
     <button class="pbtn pri" id="sgSave">Save</button><button class="link danger" id="sgDel">Remove this step</button></div>`);
-  $('#sgSave').onclick=()=>{const v=$('#sgT').value,d=$('#sgD').value,moved=d&&d!==localIso(x.start);
+  $('#sgSave').onclick=()=>{const v=readPick('sgT','sgN');if(!v){toast('Name the new step');return}const d=$('#sgD').value,moved=d&&d!==localIso(x.start);
     x.items.forEach(e=>{const t=tl[e.k];if(!t||!stepOf(t))return;const m=t[2]={...(t[2]||{s:'you',id:''}),t:v};if(m.s!=='you')m.u=1;if(moved){if(m.s==='you')t[0]=dlab(new Date(d+'T00:00:00'));else m.d=d}});
     if(moved)sortTl(j);if(!REAL)j.tl=tl;closeModal();afterStepEdit(j,'Saved')};
   $('#sgDel').onclick=()=>{const ks=new Set(x.items.map(e=>e.k));const keep=tl.filter((t,k)=>!ks.has(k));tl.length=0;tl.push(...keep);if(!REAL)j.tl=tl;stepSel={id:j.id,i:null};closeModal();afterStepEdit(j,'Step removed')};
@@ -405,10 +469,10 @@ function normalizeMoves(j){
 function setStep(j,s){
   const today=dlab(TODAY);j.tl0=j.tl0||j.tl;
   j.tl0=j.tl0.filter(t=>!(isMove(t)&&t[0]===today));
-  if(stepBefore(j.tl0,[today,'',{}])!==s)j.tl0.unshift([today,`Moved to ${STEPL[s]} by you`,{s:'you',id:'',t:s}]);
+  if(stepBefore(j.tl0,[today,'',{}])!==s)j.tl0.unshift([today,`Moved to ${stepName(s)} by you`,{s:'you',id:'',t:s}]);
   if(!REAL)j.tl=j.tl0;
   if(j.status!=='offer'||s==='offer')j.status=s==='offer'?'offer':'interview';
-  refreshTime();saveJob(j);render();toast(`${j.co} moved to ${STEPL[s]}`);
+  refreshTime();saveJob(j);render();toast(`${j.co} moved to ${stepName(s)}`);
 }
 
 /* why a job is closed: from its timeline */
@@ -891,7 +955,7 @@ function weekEvents(){
   const end=new Date(TODAY.getTime()+7*DAY),out=[];
   jobs.forEach(j=>{const at=parseNext(j.nextRaw);if(!at||at<TODAY||at>=end||j.status==='closed')return;
     const t=(j.tl0||j.tl).find(x=>/\(coming up\)/.test(x[1]));const s=t&&stepOf(t);
-    out.push({j,at,what:s&&STEPL[s]&&s!=='applied'?STEPL[s]+(s==='test'||s==='present'?'':' interview'):'Interview'})});
+    out.push({j,at,what:s&&STEPL[s]&&s!=='applied'?STEPL[s]+(s==='test'||s==='present'?'':' interview'):s&&s!=='?'&&!STEPL[s]?esc(s):'Interview'})});
   // The same company at the same minute is one interview (two copies of a job must never show twice).
   const seen=new Set();
   return out.sort((a,b)=>a.at-b.at).filter(e=>{const k=e.j.co.toLowerCase().replace(/[^a-z0-9֐-׿]/g,'')+'|'+(+e.at);if(seen.has(k))return false;seen.add(k);return true});
@@ -1377,25 +1441,31 @@ function moveJob(j,s){
 
 /* drag and drop: board cards to columns, list rows to phase tabs. Mouse: drag. Touch: press and hold, then drag. */
 let drag=null,eatClick=false;
-function dragTarget(x,y){const el=document.elementFromPoint(x,y);return el&&el.closest('[data-drop]')}
+function dragTarget(x,y){const el=document.elementFromPoint(x,y);if(!el)return null;const t=el.closest('[data-drop]');return drag?.col?(t&&t.dataset.drop.startsWith('step:')?t:null):t}
 function dragStart(){
   if(!drag||drag.on)return;drag.on=true;const r=drag.el.getBoundingClientRect();
-  const g=drag.el.cloneNode(true);g.classList.add('ghost');g.style.width=r.width+'px';g.removeAttribute('data-open');
+  const g=drag.el.cloneNode(true);g.classList.add('ghost');if(drag.col)g.classList.add('cghost');g.style.width=r.width+'px';g.removeAttribute('data-open');
   drag.dx=drag.x-r.left;drag.dy=drag.y-r.top;drag.g=g;document.body.appendChild(g);drag.el.classList.add('dragging');document.body.classList.add('is-dragging');
   dragMove(drag.x,drag.y);if(navigator.vibrate&&drag.touch)navigator.vibrate(15);
 }
 function dragMove(x,y){
   drag.g.style.transform=`translate(${x-drag.dx}px,${y-drag.dy}px) rotate(1.5deg)`;
-  const t=dragTarget(x,y);if(t!==drag.t){drag.t?.classList.remove('drop-on');drag.t=t;const j=jobs.find(q=>q.id===drag.id);if(t&&t.dataset.drop!==j?.status)t.classList.add('drop-on')}
+  const t=dragTarget(x,y);
+  if(drag.col){const r=t?.getBoundingClientRect(),after=!!r&&x>r.left+r.width/2;if(t!==drag.t||after!==drag.after){drag.t?.classList.remove('cdrop-l','cdrop-r');drag.t=t;drag.after=after;if(t&&t.dataset.drop!=='step:'+drag.col)t.classList.add(after?'cdrop-r':'cdrop-l')}return}
+  if(t!==drag.t){drag.t?.classList.remove('drop-on');drag.t=t;const j=jobs.find(q=>q.id===drag.id);if(t&&t.dataset.drop!==j?.status)t.classList.add('drop-on')}
 }
 function dragEnd(drop){
   if(!drag)return;clearTimeout(drag.timer);const d=drag;drag=null;
-  if(!d.on)return;d.g.remove();d.el.classList.remove('dragging');document.body.classList.remove('is-dragging');d.t?.classList.remove('drop-on');
+  if(!d.on)return;d.g.remove();d.el.classList.remove('dragging');document.body.classList.remove('is-dragging');d.t?.classList.remove('drop-on','cdrop-l','cdrop-r');
   eatClick=true;setTimeout(()=>eatClick=false,0);
+  if(d.col){const to=d.t?.dataset.drop.slice(5);if(drop&&to&&to!==d.col)moveCol(d.col,to,d.after);return}
   if(drop&&d.t){const j=jobs.find(q=>q.id===d.id),s=d.t.dataset.drop;if(j&&s.startsWith('step:'))setStep(j,s.slice(5));else if(j&&s!==j.status)moveJob(j,s)}
 }
 document.addEventListener('pointerdown',e=>{
-  const it=e.target.closest('[data-drag]');if(!it||(e.pointerType==='mouse'&&e.button!==0)||e.target.closest('[data-del]'))return;
+  if(e.pointerType==='mouse'&&e.button!==0)return;
+  const ch=e.target.closest('[data-cdrag]');
+  if(ch&&!e.target.closest('[data-cdel],[data-ci]')){if(e.pointerType==='mouse')e.preventDefault();drag={el:ch,col:ch.dataset.cdrag,x:e.clientX,y:e.clientY,on:false,touch:e.pointerType!=='mouse'};if(drag.touch)drag.timer=setTimeout(dragStart,380);return}
+  const it=e.target.closest('[data-drag]');if(!it||e.target.closest('[data-del]'))return;
   drag={el:it,id:+it.dataset.drag,x:e.clientX,y:e.clientY,on:false,touch:e.pointerType!=='mouse'};
   if(drag.touch)drag.timer=setTimeout(dragStart,380);
 });

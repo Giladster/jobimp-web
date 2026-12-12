@@ -443,6 +443,18 @@ body.is-dragging,body.is-dragging *{cursor:grabbing!important}
 .bm{display:inline-flex;align-items:center;vertical-align:-3px}
 .bm svg.i{width:17px;height:17px}
 .col h4 .bm{color:var(--muted)}
+.col h4.ch{cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;min-height:24px}
+.col h4 .cn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.col h4 .ci{flex:none;width:15px;height:15px;margin-left:6px;border-radius:50%;border:1px solid var(--faint);color:var(--muted);font-size:9.5px;font-style:italic;line-height:13px;text-align:center;padding:0;background:none;cursor:pointer}
+.col h4 .cx{margin-left:auto;padding:2px 4px;background:none;border:0;color:var(--faint);font-size:11px;cursor:pointer;border-radius:6px}
+.col h4 .cx:hover{color:var(--ink)}
+@media(hover:hover){.col h4 .cx{opacity:0;transition:opacity .15s}.col:hover h4 .cx{opacity:1}}
+.addcol{display:flex;align-items:center;justify-content:center;gap:4px;width:100%;height:34px;border-radius:10px;border:1px dashed var(--line);color:var(--muted);background:none;font-size:12.6px;cursor:pointer}
+.addcol:hover{color:var(--ink);border-color:var(--faint)}
+.addcol svg.i{width:13px;height:13px}
+.col.cdrop-l{box-shadow:inset 2px 0 0 var(--accent)}
+.col.cdrop-r{box-shadow:inset -2px 0 0 var(--accent)}
+.ghost.cghost{padding:6px 10px;font-size:13.8px;font-weight:500;display:flex;align-items:center;gap:6px;border-radius:10px}
 
 /* login */
 .login{position:fixed;inset:0;z-index:100;background:var(--bg);display:grid;place-items:center;padding:24px 16px}
