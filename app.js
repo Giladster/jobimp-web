@@ -162,7 +162,7 @@ function renderSearch(){
   const SNAMES=['All','LinkedIn','Drushim','AllJobs'];
   let h=`<div class="ph"><h1>Search</h1></div>
   <form class="sbox" id="sForm"><textarea id="sIn" rows="1" maxlength="500" autocomplete="off" placeholder="e.g. Product manager, up to 2 years, customer success is a plus">${esc(SRC.draft??SRC.words)}</textarea><button class="pbtn pri" id="sGo"${SRC.busy?' disabled':''}>Search</button></form>
-  <div class="swin"><span>Posted in</span>${[['day','Last 24h'],['week','Last week'],['month','Last month']].map(([k,l])=>`<button type="button" class="chip" data-swin="${k}" aria-pressed="${SRC.win===k}">${l}</button>`).join('')}</div>
+  <div class="swin"><span>Posted in</span>${[['day','Last 24h'],['week','Last week'],['w2','2 weeks'],['w3','3 weeks'],['month','Last month']].map(([k,l])=>`<button type="button" class="chip" data-swin="${k}" aria-pressed="${SRC.win===k}">${l}</button>`).join('')}</div>
   <div class="swin"><span>Results</span>${[['10','10'],['20','20'],['50','50'],['none','No cap']].map(([k,l])=>`<button type="button" class="chip" data-scap="${k}" aria-pressed="${SRC.cap===k}">${l}</button>`).join('')}</div>
   ${SRC.recent?.length&&!SRC.id?`<div class="srec">${SRC.recent.slice(0,6).map(r=>`<button class="chip" data-srec="${esc(r.words)}">${esc(r.words.length>40?r.words.slice(0,40)+'…':r.words)}</button>`).join('')}</div>`:''}
   ${planChips(SRC.plan)}

@@ -19,7 +19,7 @@ const CAPS = { 10: 10, 20: 20, 50: 50, none: 0 };
 const NOCAP_MAX = 1000, NOCAP_USD = 3;
 const pullN = cap => (cap == null ? PULL_MAX : cap || NOCAP_MAX);
 const pullUsd = cap => (cap === 0 ? NOCAP_USD : RUN_MAX_USD);
-const WINDOWS = { day: 1, week: 7, month: 30 };
+const WINDOWS = { day: 1, week: 7, w2: 14, w3: 21, month: 30 };
 const clip = (s, n) => { s = s == null ? '' : String(s); return s.length > n ? s.slice(0, n) + '…' : s; };
 const has = k => !!String(process.env[k] || '').trim();
 const tok = k => String(process.env[k] || '').trim(); // env.js removes invisible characters
