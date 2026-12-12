@@ -73,7 +73,8 @@ module.exports = A.handle(async (req, res) => {
       return res.status(200).json({ log: rows, total: c[0].n });
     }
     // One time: Claude orders every job's steps again (the Presentation step is new).
-    if (user.steps_v < 2) { await q('update jobs set steps_at=null where user_id=$1', [user.id]); await q('update users set steps_v=2 where id=$1', [user.id]); user.steps_v = 2; }
+    // Once per rules change: Claude re-reads every job's steps (v3: Final HR and custom steps like LeetCode). Steps you edited stay.
+    if (user.steps_v < 3) { await q('update jobs set steps_at=null where user_id=$1', [user.id]); await q('update users set steps_v=3 where id=$1', [user.id]); user.steps_v = 3; }
     // A rejection always wins over "no news", for old and new jobs alike.
     try { await S.rejectWins(user); } catch (e) { console.error('reject rule failed', e.message); }
     try { await S.autoClose(user); } catch (e) { console.error('auto close failed', e.message); }
