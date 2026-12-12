@@ -83,9 +83,17 @@ module.exports = A.handle(async (req, res) => {
     const windowDays = S.WINDOWS[b.window] || S.WINDOWS.week;
     const cap = String(b.cap) in S.CAPS ? S.CAPS[String(b.cap)] : 20;
     const p = await S.plan(user.id, words);
+    // Filters the user set before searching (Gilad, 2026-12-12) go to the sites too. A city or years typed in the words still count.
+    const f = b.f || {}, CITY_OK = /^[\p{L} .'-]{2,40}$/u;
+    if (f.fy === '01') p.max_years = Math.min(p.max_years ?? 1, 1);
+    if (f.fy === '23') p.max_years = Math.min(p.max_years ?? 3, 3);
+    if (typeof f.fc === 'string' && CITY_OK.test(f.fc) && !p.city) p.city = f.fc;
+    if (f.fr && !f.fh) p.remote_only = true;
+    const wt = [f.fr && 2, f.fh && 3].filter(Boolean).join(',');
+    const lv = f.fy === '4' ? '4' : null;
     let pulls = [], note = '';
     if (S.has('APIFY_TOKEN')) {
-      pulls = await S.startPulls({ en: p.linkedin_keywords || words, he: p.hebrew_keywords || '', city: p.city || '', terms: (p.title_words || []).slice(0, 3), years: p.max_years ?? null }, windowDays, null, cap);
+      pulls = await S.startPulls({ en: p.linkedin_keywords || words, he: p.hebrew_keywords || '', city: p.city || '', terms: (p.title_words || []).slice(0, 3), years: p.max_years ?? null, wt, lv }, windowDays, null, cap);
       const bad = [...new Set(pulls.filter(x => x.error).map(x => S.SITES[x.src].name))];
       if (bad.length) note = `${bad.join(' and ')} ${bad.length > 1 ? 'are' : 'is'} not answering right now. Showing saved jobs from ${bad.length > 1 ? 'them' : 'it'}.`;
     } else note = 'Job sites are not connected yet. Showing saved jobs.';

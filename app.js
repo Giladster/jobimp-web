@@ -142,19 +142,21 @@ const SORTS=[['fit','Best fit','best fit first'],['new','Newest','newest first']
 const YRS=[['','Any years'],['01','0–1 years'],['23','2–3 years'],['4','4+ years']];
 function passF(r){const y=r.years;
   if(SRC.fy==='01'&&y!=null&&y>1)return false;if(SRC.fy==='23'&&y!=null&&(y<2||y>3))return false;if(SRC.fy==='4'&&(y==null||y<4))return false;
-  if(SRC.fc&&r.city!==SRC.fc)return false;
+  if(SRC.fc&&!String((r.city||'')+' '+(r.loc||'')).toLowerCase().replace(/[-']/g,' ').includes(SRC.fc.toLowerCase().replace(/[-']/g,' ')))return false;
   if((SRC.fr||SRC.fh)&&!((SRC.fr&&r.remote)||(SRC.fh&&r.hybrid)))return false;
   if(SRC.fa&&r.applied)return false;return true}
 const anyF=()=>!!(SRC.fy||SRC.fc||SRC.fr||SRC.fh||SRC.fa);
 function sortRes(l){if(SRC.sort==='fit')return l;const last=v=>v==null?Infinity:v;
   const key=SRC.sort==='new'?r=>-(r.posted?Date.parse(r.posted):-Infinity):SRC.sort==='apps'?r=>last(r.apps):r=>last(r.years);
   return l.map((r,i)=>[r,i]).sort((a,b)=>(key(a[0])-key(b[0]))||(a[1]-b[1])).map(x=>x[0])}
-function toolsHtml(all){
-  const cities=[...all.reduce((m,r)=>r.city?m.set(r.city,(m.get(r.city)||0)+1):m,new Map())].sort((a,b)=>b[1]-a[1]).slice(0,15).map(x=>x[0]);
+// Filters + sort sit above the results (Gilad, 2026-12-12): set before a search they go to the sites too; after, they filter instantly.
+const CITIES=['Tel Aviv','Herzliya','Ramat Gan','Petah Tikva','Jerusalem','Haifa','Ra\'anana','Kfar Saba','Hod Hasharon','Netanya','Rehovot','Rishon LeZion','Holon','Or Yehuda','Rosh HaAyin','Yokneam','Be\'er Sheva','Caesarea'];
+function toolsHtml(){
+  const extra=[...new Set(SRC.res.map(r=>r.city).filter(c=>c&&!CITIES.some(x=>x.toLowerCase()===c.toLowerCase())))].slice(0,8);
   const sel=(attr,val,opts,lbl)=>`<label class="ssel${val?' on':''}"><span class="vh">${lbl}</span><select data-${attr}>${opts.map(([v,l])=>`<option value="${esc(v)}"${v===val?' selected':''}>${esc(l)}</option>`).join('')}</select></label>`;
   const tg=(k,l)=>`<button type="button" class="chip" data-stg="${k}" aria-pressed="${!!SRC[k]}">${l}</button>`;
-  return `<div class="stools"><div class="sfl">${sel('sfy',SRC.fy,YRS,'Years asked')}${cities.length>1?sel('sfc',SRC.fc,[['','Any city'],...cities.map(c=>[c,c])],'City'):''}${tg('fr','Remote')}${tg('fh','Hybrid')}${tg('fa','Hide applied')}</div></div>`}
-const sortHtml=()=>`<label class="ssel ssrt"><span class="vh">Sort</span><select data-ssort>${SORTS.map(([v,l])=>`<option value="${v}"${v===SRC.sort?' selected':''}>Sort: ${l}</option>`).join('')}</select></label>`;
+  return `<div class="swin"><span>Filters</span>${sel('sfy',SRC.fy,YRS,'Years asked')}${sel('sfc',SRC.fc,[['','Any city'],...[...CITIES,...extra].map(c=>[c,c])],'City')}${tg('fr','Remote')}${tg('fh','Hybrid')}${tg('fa','Hide applied')}${anyF()?`<button type="button" class="link sm" data-sclr>Clear</button>`:''}</div>
+  <div class="swin"><span>Sort by</span>${SORTS.map(([k,l])=>`<button type="button" class="chip" data-ssort="${k}" aria-pressed="${SRC.sort===k}">${l}</button>`).join('')}</div>`}
 function renderSearch(){
   const busyTxt=SRC.busy?'The search agent is reading your words…':'';
   const all=SRC.res,inF=r=>SRC.srcF==='All'||r.srcName===SRC.srcF||(r.also||[]).some(a=>a.name===SRC.srcF);
@@ -164,14 +166,14 @@ function renderSearch(){
   <form class="sbox" id="sForm"><textarea id="sIn" rows="1" maxlength="500" autocomplete="off" placeholder="e.g. Product manager, up to 2 years, customer success is a plus">${esc(SRC.draft??SRC.words)}</textarea><button class="pbtn pri" id="sGo"${SRC.busy?' disabled':''}>Search</button></form>
   <div class="swin"><span>Posted in</span>${[['day','Last 24h'],['week','Last week'],['w2','2 weeks'],['w3','3 weeks'],['month','Last month']].map(([k,l])=>`<button type="button" class="chip" data-swin="${k}" aria-pressed="${SRC.win===k}">${l}</button>`).join('')}</div>
   <div class="swin"><span>Results</span>${[['10','10'],['20','20'],['50','50'],['none','No cap']].map(([k,l])=>`<button type="button" class="chip" data-scap="${k}" aria-pressed="${SRC.cap===k}">${l}</button>`).join('')}</div>
+  ${toolsHtml()}
   ${SRC.recent?.length&&!SRC.id?`<div class="srec">${SRC.recent.slice(0,6).map(r=>`<button class="chip" data-srec="${esc(r.words)}">${esc(r.words.length>40?r.words.slice(0,40)+'…':r.words)}</button>`).join('')}</div>`:''}
   ${planChips(SRC.plan)}
   ${busyTxt?`<div class="sbusy"><span class="sspin"></span><span>${busyTxt}</span></div>`:''}${SRC.pulling?progHtml():''}
   ${SRC.note?`<div class="note">${esc(SRC.note)}</div>`:''}${SRC.failed?.length&&!SRC.pulling?`<div class="note">${esc(SRC.failed.join(' and '))} did not answer this time.</div>`:''}`;
   if(SRC.id&&!SRC.pulling){
     if(all.length)h+=`<div class="tabsline">${SNAMES.map(n=>`<button class="${n===SRC.srcF?'on':''}" data-ssrc="${n}">${n}<span class="n">${n==='All'?base.length:base.filter(r=>r.srcName===n||(r.also||[]).some(a=>a.name===n)).length}</span></button>`).join('')}</div>`;
-    if(all.length)h+=toolsHtml(all.filter(r=>!r.close));
-    h+=`<div class="lblrow slbl"><div class="lbl">${filt.length?`${filt.length} job${filt.length>1?'s':''}`:''}${anyF()?` <button class="link sm sclr" data-sclr>Clear filters</button>`:''}</div><div class="sright">${all.length?sortHtml():''}${SRC.words?`<button class="link sm" data-ssave>Save search</button>`:''}</div></div>`;
+    h+=`<div class="lblrow slbl"><div class="lbl">${filt.length?`${filt.length} job${filt.length>1?'s':''}`:''}${anyF()&&filt.length<all.filter(r=>!r.close).length?` <span class="sfn">of ${all.filter(r=>!r.close).length}, filtered</span>`:''}</div><div class="sright">${SRC.words?`<button class="link sm" data-ssave>Save search</button>`:''}</div></div>`;
     if(!filt.length&&!SRC.busy)h+=`<div class="empty">${SRC.pulling?'Jobs will show here as soon as they arrive.':near.length?'No exact fits yet.':anyF()?'No jobs match these filters.':'No jobs fit yet. Try fewer words.'}</div>`;
     const vis=view==='alerts'&&!document.hidden;let k=0;list.forEach(r=>{if(!SRC.seen.has(r.id))SRC.seen.set(r.id,vis?Date.now()+Math.min(k++,10)*45:0)});
     h+=`<div class="list">${list.map(srow).join('')}</div>`;
@@ -196,8 +198,8 @@ function renderSearch(){
 }
 async function runSearch(words){
   words=String(words||'').trim();if(words.length<2){toast('Type what job you are looking for.');return}
-  SRC.words=words;SRC.draft=null;SRC.busy=true;SRC.res=[];SRC.fc='';SRC.t0=Date.now();SRC.done=[];SRC.readT=0;SRC.id=null;SRC.plan=null;SRC.note='';SRC.failed=[];SRC.shown=15;SRC.pulling=false;SRC.stopping=false;SRC.srcF='All';SRC.sites=[];SRC.seen=new Map();SRC.near=false;renderSearch();
-  try{const d=await api('/api/search',{op:'search',words,window:SRC.win,cap:SRC.cap});SRC.id=d.id;SRC.plan=d.plan;SRC.res=d.results||[];SRC.pulling=d.pulling;SRC.note=d.note||'';SRC.recent=null;
+  SRC.words=words;SRC.draft=null;SRC.busy=true;SRC.res=[];SRC.t0=Date.now();SRC.done=[];SRC.readT=0;SRC.id=null;SRC.plan=null;SRC.note='';SRC.failed=[];SRC.shown=15;SRC.pulling=false;SRC.stopping=false;SRC.srcF='All';SRC.sites=[];SRC.seen=new Map();SRC.near=false;renderSearch();
+  try{const d=await api('/api/search',{op:'search',words,window:SRC.win,cap:SRC.cap,f:{fy:SRC.fy,fc:SRC.fc,fr:SRC.fr,fh:SRC.fh}});SRC.id=d.id;SRC.plan=d.plan;SRC.res=d.results||[];SRC.pulling=d.pulling;SRC.note=d.note||'';SRC.recent=null;
     if(SRC.pulling)pollSearch(d.id)}
   catch(x){toast(x.message||'Search did not work.')}
   SRC.busy=false;if(view==='alerts')renderSearch();
@@ -229,8 +231,7 @@ function askApplied(){if(!pendApply||document.hidden)return;const p=pendApply;if
   const r=SRC.res.find(x=>x.id===p.id);if(!r||r.applied)return;SRC.ask={id:r.id,co:r.co};if(view==='alerts')renderSearch();else toast(`Did you apply to ${r.co}? Open Search to say.`)}
 document.addEventListener('visibilitychange',askApplied);window.addEventListener('focus',askApplied);
 $('#page').addEventListener('change',e=>{if(view!=='alerts'||!REAL)return;const d=e.target.dataset||{};
-  if('ssort' in d){SRC.sort=e.target.value;try{localStorage.setItem('jobimp-ssort',SRC.sort)}catch{}}
-  else if('sfy' in d)SRC.fy=e.target.value;else if('sfc' in d)SRC.fc=e.target.value;else return;
+  if('sfy' in d)SRC.fy=e.target.value;else if('sfc' in d)SRC.fc=e.target.value;else return;
   SRC.shown=15;renderSearch()});
 $('#page').addEventListener('submit',e=>{if(e.target.id==='sForm'){e.preventDefault();runSearch($('#sIn').value)}});
 $('#page').addEventListener('click',e=>{
@@ -247,6 +248,7 @@ $('#page').addEventListener('click',e=>{
     api('/api/search',{op:'stop',id}).then(d=>{if(SRC.id!==id)return;takeResults(d.results);SRC.pulling=d.pulling;SRC.stage=d.stage||'';SRC.left=d.left||0;if(!d.pulling)SRC.stopping=false;if(view==='alerts')renderSearch()}).catch(x=>{SRC.stopping=false;toast(x.message||'Could not stop.')});return}
   if(x=t('[data-scap]')){SRC.cap=x.dataset.scap;try{localStorage.setItem('jobimp-scap',SRC.cap)}catch{};renderSearch();return}
   if(x=t('[data-swin]')){SRC.win=x.dataset.swin;try{localStorage.setItem('jobimp-swin',SRC.win)}catch{};renderSearch();return}
+  if(x=t('[data-ssort]')){SRC.sort=x.dataset.ssort;try{localStorage.setItem('jobimp-ssort',SRC.sort)}catch{};renderSearch();return}
   if(x=t('[data-stg]')){SRC[x.dataset.stg]=!SRC[x.dataset.stg];SRC.shown=15;renderSearch();return}
   if(t('[data-sclr]')){SRC.fy='';SRC.fc='';SRC.fr=SRC.fh=SRC.fa=false;SRC.shown=15;renderSearch();return}
   if(x=t('[data-ssrc]')){SRC.srcF=x.dataset.ssrc;SRC.shown=15;renderSearch();return}
