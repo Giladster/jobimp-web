@@ -217,8 +217,10 @@ async function startPull(src, s, windowDays, cap) {
 }
 
 // Time cap per run (Gilad, 2026-12-03): the scraper stops and keeps what it found. LinkedIn gets longer, it brings most results.
+// "No cap": LinkedIn may run up to 5 minutes, so it can bring more (Gilad, 2026-12-12).
 const TIME_S = { linkedin: 120, drushim: 90, alljobs: 90 };
-const runActor = (actor, s, days, cap, src) => apify(`/acts/${actor.id}/runs?maxItems=${pullN(cap)}&maxTotalChargeUsd=${pullUsd(cap)}&timeout=${TIME_S[src] || 90}`, { method: 'POST', body: JSON.stringify(actor.input(s, days, pullN(cap))) });
+const timeS = (src, cap) => (cap === 0 ? (src === 'linkedin' ? 300 : 180) : TIME_S[src] || 90);
+const runActor = (actor, s, days, cap, src) => apify(`/acts/${actor.id}/runs?maxItems=${pullN(cap)}&maxTotalChargeUsd=${pullUsd(cap)}&timeout=${timeS(src, cap)}`, { method: 'POST', body: JSON.stringify(actor.input(s, days, pullN(cap))) });
 // LinkedIn brings most results (Gilad): the other sites are asked for half as many.
 // A years limit removes many jobs after the pull (e.g. most "Full Stack" posts ask 4-5+ years), so we pull 3 times as many.
 const siteCap = (src, cap, years) => { const c = src === 'linkedin' || !cap ? cap : Math.max(5, Math.ceil(cap / 2)); return c && years != null ? c * 3 : c; };
@@ -247,7 +249,7 @@ async function checkPull(key) {
   let cut = false;
   if (['READY', 'RUNNING'].includes(d.status)) {
     // Apify stops it at the time cap; if it did not, we stop it a bit later and keep what it found.
-    if (Date.now() - new Date(r.started_at) < ((TIME_S[r.source] || 90) + 40) * 1000) return { status: 'running', since: r.started_at };
+    if (Date.now() - new Date(r.started_at) < (timeS(r.source, r.cap) + 40) * 1000) return { status: 'running', since: r.started_at };
     cut = !!(await apify(`/actor-runs/${r.run_id}/abort`, { method: 'POST' }).catch(() => null));
   }
   // TIMED-OUT = our time cap hit: keep the jobs it found.
