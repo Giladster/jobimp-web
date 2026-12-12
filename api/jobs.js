@@ -72,7 +72,6 @@ module.exports = A.handle(async (req, res) => {
       const { rows: c } = await q('select count(*)::int as n from ai_log where user_id=$1', [user.id]);
       return res.status(200).json({ log: rows, total: c[0].n });
     }
-    // One time: Claude orders every job's steps again (the Presentation step is new).
     // Once per rules change: Claude re-reads every job's steps (v3: Final HR and custom steps like LeetCode). Steps you edited stay.
     if (user.steps_v < 3) { await q('update jobs set steps_at=null where user_id=$1', [user.id]); await q('update users set steps_v=3 where id=$1', [user.id]); user.steps_v = 3; }
     // A rejection always wins over "no news", for old and new jobs alike.
