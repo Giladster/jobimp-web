@@ -90,6 +90,7 @@ function liUrl(s, w) {
   if (!s.city) u.searchParams.set('geoId', '101620260');
   u.searchParams.set('f_TPR', 'r' + Math.round(Math.max(1 / 24, w) * 86400));
   if (s.lv) u.searchParams.set('f_E', s.lv);
+  if (s.wt) u.searchParams.set('f_WT', s.wt);   // 2 remote, 3 hybrid
   return u.toString();
 }
 // "AI Solutions Manager OR GTM Engineer" -> ["AI Solutions Manager", "GTM Engineer"] (LinkedIn takes OR as is; other sites take a list).
@@ -186,7 +187,7 @@ async function health(src, actor, ok, error, jobs) {
 // Starts a pull for one site. Asks only for what is missing (Gilad, 2026-12-04): jobs we already have stay in our database,
 // so a repeat search asks the site only for jobs posted since the last pull of this search. The first time: the whole window.
 async function startPull(src, s, windowDays, cap) {
-  const site = SITES[src], key = runKey(src, s.en || s.he, s.city) + (s.lv ? `|lv${s.lv}` : ''), now = Date.now(), want = now - windowDays * 86400e3;
+  const site = SITES[src], key = runKey(src, s.en || s.he, s.city) + (src === 'linkedin' && s.lv ? `|lv${s.lv}` : '') + (src === 'linkedin' && s.wt ? `|wt${s.wt}` : ''), now = Date.now(), want = now - windowDays * 86400e3;
   const { rows: [old] } = await q(`select * from search_runs where key=$1`, [key]);
   if (old && (old.status === 'running' || old.status === 'saving') && now - new Date(old.started_at) < 10 * 60e3) return { key, started: false, status: 'running' };
   const doneAt = old?.status === 'done' && old.done_at ? +new Date(old.done_at) : 0, from = old?.covered_from ? +new Date(old.covered_from) : Infinity;
@@ -232,7 +233,7 @@ async function startPulls(s, windowDays, only, cap) {
   // Each title gets its own LinkedIn search (like typing it on linkedin.com), so "A OR B" does not mix in unrelated posts.
   const jobs = [];
   for (const src of SITE_KEYS.filter(k => !only || only.includes(k))) {
-    if (src === 'linkedin') for (const t of orParts(s.en).slice(0, 3)) jobs.push([src, { ...s, en: t.replace(/"/g, ''), lv: levels(s.years) }]);
+    if (src === 'linkedin') for (const t of orParts(s.en).slice(0, 3)) jobs.push([src, { ...s, en: t.replace(/"/g, ''), lv: s.lv || levels(s.years) }]);
     else jobs.push([src, s]);
   }
   return Promise.all(jobs.map(([src, x]) => startPull(src, x, windowDays, siteCap(src, cap, s.years)).catch(e => ({ key: null, src, error: e.message }))));
