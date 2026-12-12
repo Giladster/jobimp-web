@@ -550,7 +550,9 @@ const VIEWS = {
       ${[...rows, { model: '', input: '', output: '', cache_read: '', cache_write: '' }].map(p => `<tr data-m="${esc(p.model)}"><td><input name="model" value="${esc(p.model)}" ${p.model ? 'readonly' : 'placeholder="claude-…"'} style="width:190px"></td>
         ${['input', 'output', 'cache_read', 'cache_write'].map(k => `<td><input name="${k}" type="number" step="any" min="0" value="${esc(p[k])}" style="width:90px"></td>`).join('')}
         <td class="row"><button data-act="save">${p.model ? 'Save' : 'Add'}</button>${p.model ? '<button data-act="del" class="link">Delete</button>' : ''}</td></tr>`).join('')}</tbody></table></div>
+      <div id="devdb"></div>
       <h2>This admin app</h2><div class="card dim">Its own site, same database as the app. Sign in with Google (your JobImp admin account) or the JobImp app password. Settings live in its Vercel project: ADMIN_SSO_SECRET, DATABASE_URL. Logs kept 30 days, AI calls 90 days.</div>`;
+    devDb();
     $('#rows').onclick = async e => {
       const b = e.target.closest('button[data-act]'); if (!b) return;
       const tr = b.closest('tr'), v = k => tr.querySelector(`[name=${k}]`).value;
@@ -562,6 +564,24 @@ const VIEWS = {
     };
   },
 };
+
+/* ---------- dev database copy (dev admin only) ---------- */
+async function devDb() {
+  const box = $('#devdb'); if (!box) return;
+  let d; try { d = await api('dev_db'); } catch (e) { box.innerHTML = `<h2>Dev database</h2><div class="card dim">${esc(e.message)}</div>`; return; }
+  if (!d.show) return;
+  box.innerHTML = `<h2>Dev database</h2><div class="card">` + (d.ready
+    ? `<div class="dim">Dev uses a copy of the live data. Your dev changes stay until you copy again. Last copied: ${esc(dt(d.copied_at))}</div>
+       <div class="row" style="margin-top:12px"><button id="devcopy">Copy live to dev now</button></div>`
+    : `<div class="dim">To turn on the copy button, add NEON_API_KEY to this admin's settings in Google Cloud.</div>`) + `</div>`;
+  const b = $('#devcopy'); if (!b) return;
+  b.onclick = async () => {
+    if (!confirm('Copy live to dev now? All your dev changes will be replaced by live data.')) return;
+    b.disabled = true; b.textContent = 'Copying…';
+    try { await api('dev_db_reset'); toast('Dev now matches live'); setTimeout(devDb, 3000); }
+    catch (e) { toast(e.message, true); b.disabled = false; b.textContent = 'Copy live to dev now'; }
+  };
+}
 
 /* ---------- pieces ---------- */
 function tile(k, v, s, href) { return `<${href ? `a href="${href}"` : 'div'} class="tile"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>${s ? `<div class="s">${esc(s)}</div>` : ''}</${href ? 'a' : 'div'}>`; }

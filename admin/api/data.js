@@ -86,7 +86,40 @@ async function vecTable(b) {
   return { ...rows[0], label };
 }
 
+// Dev database copy (Neon branch "dev"). Only the dev admin may reset it, and never a main/default branch.
+const NEON = 'https://console.neon.tech/api/v2';
+const NEON_PROJECT = process.env.NEON_PROJECT_ID || 'cool-hat-98082407';
+const NEON_DEV = process.env.NEON_DEV_BRANCH_ID || 'br-solitary-heart-bcbyjzvt';
+async function neon(path, method, body) {
+  const key = (process.env.NEON_API_KEY || '').trim();
+  if (!key) throw err(503, 'NEON_API_KEY is not set in this admin yet.');
+  const r = await fetch(NEON + path, { method: method || 'GET', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', Accept: 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw err(502, 'Neon: ' + (d.message || r.status));
+  return d;
+}
+async function devBranch() {
+  if ((process.env.APP_BRANCH || '') === 'main') throw err(403, 'Only the dev admin can do this.');
+  const { branch } = await neon(`/projects/${NEON_PROJECT}/branches/${NEON_DEV}`);
+  if (!branch || branch.default || branch.primary || branch.name !== 'dev' || !branch.parent_id) throw err(403, 'This is not the dev copy. Stopped.');
+  return branch;
+}
+
 const OPS = {
+  /* ---------- Dev database copy ---------- */
+  async dev_db() {
+    if ((process.env.APP_BRANCH || '') === 'main') return { show: false };
+    if (!process.env.NEON_API_KEY) return { show: true, ready: false };
+    const b = await devBranch();
+    return { show: true, ready: true, copied_at: b.last_reset_at || b.created_at };
+  },
+  async dev_db_reset() {
+    const b = await devBranch();
+    await neon(`/projects/${NEON_PROJECT}/branches/${b.id}/restore`, 'POST', { source_branch_id: b.parent_id });
+    await L.log('info', 'Dev database copied from live').catch(() => {});
+    return { ok: true };
+  },
+
   /* ---------- Overview ---------- */
   async overview() {
     const { rows: [n] } = await q(`select
