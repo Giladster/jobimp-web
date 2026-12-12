@@ -324,8 +324,24 @@ svg.chart .vl{fill:var(--ink);font-size:12.6px}
 .micb:hover{color:var(--ink)}
 .micb.rec{color:var(--s-closed);animation:micp 1.4s ease-in-out infinite}
 @keyframes micp{0%,100%{opacity:1}50%{opacity:.45}}
-.alink{color:var(--accent);text-decoration:none;border-bottom:1px solid transparent;transition:border-color .2s}
-.alink:hover{border-bottom-color:currentColor}
+.alink{color:var(--ink);text-decoration:none;font-weight:500;background:color-mix(in srgb,var(--accent) 12%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 18%,transparent);border-radius:6px;padding:1px 6px 1px 7px;margin:0 1px;-webkit-box-decoration-break:clone;box-decoration-break:clone;transition:background .2s,box-shadow .2s}
+.alink .ax{display:inline-block;width:9px;height:9px;margin:0 0 1px 5px;vertical-align:middle;fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:.8;transition:transform .2s,opacity .2s}
+.alink:hover{background:color-mix(in srgb,var(--accent) 22%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 34%,transparent)}
+.alink:hover .ax{opacity:1;transform:translateX(1.5px)}
+.alink.ext:hover .ax{transform:translate(1px,-1px)}
+#abar .txt{min-width:0}#abar .t2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.afmt p{margin:0 0 12px}.afmt>:last-child{margin-bottom:0}
+.afmt .ali{display:flex;gap:11px;margin:0 0 14px}
+.afmt .ali>div{min-width:0;flex:1}
+.aln{flex:none;width:20px;height:20px;margin-top:2px;border-radius:50%;background:var(--surface2);color:var(--muted);font-size:11.5px;font-weight:600;display:grid;place-items:center}
+.aln.dot{width:5px;height:5px;margin:10px 7px 0 8px;background:var(--faint)}
+.afmt b{font-weight:600;color:var(--ink)}
+.mailsw{display:flex;align-items:center;gap:6px;flex:none;color:var(--faint);padding:3px 4px;border-radius:99px;transition:color .2s}
+.mailsw:hover,.mailsw.on{color:var(--ink)}
+.mailsw .i{width:16px;height:16px}
+.tgl.sm{width:28px;height:16px}
+.tgl.sm i{top:2px;left:2px;width:12px;height:12px}
+.tgl.sm.on i{transform:translateX(12px)}
 @keyframes aflash{0%{box-shadow:0 0 0 0 transparent;background-color:transparent}25%{box-shadow:0 0 0 1px var(--accent);background-color:color-mix(in srgb,var(--accent) 12%,transparent)}100%{box-shadow:0 0 0 0 transparent;background-color:transparent}}
 .aflash{animation:aflash 1.4s ease-out 2;border-radius:12px}
 @keyframes aglow{0%,100%{box-shadow:0 0 0 0 transparent}50%{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 55%,transparent),0 0 22px 2px color-mix(in srgb,var(--accent) 30%,transparent)}}

@@ -7,6 +7,7 @@ const J = require('./_lib/jobops');
 const { hasKey } = require('./_lib/ai');
 const { linkOld } = require('./_lib/linkold');
 const O = require('./_lib/obs');
+const M = require('./_lib/mailtext');
 
 const MODEL = 'claude-opus-5-5';
 const SL = { saved: 'Saved', applied: 'Applied', interview: 'In process', offer: 'Offer', closed: 'Closed' };
@@ -24,10 +25,13 @@ const TOOLS = [
   { name: 'restore_job', description: 'Bring back a removed job.', input_schema: obj({ job_id: int }, ['job_id']) },
   { name: 'merge_jobs', description: 'Join two jobs that are really the same one. The first is folded into the second.', input_schema: obj({ from_job_id: int, into_job_id: int }, ['from_job_id', 'into_job_id']) },
   { name: 'set_auto_close_days', description: 'Set after how many quiet days a job closes by itself (0 = never).', input_schema: obj({ days: int }, ['days']) },
+  { name: 'read_emails', description: "Read the saved text of the user's job emails (only when email reading is on). Give a job_id for that job's emails, a mail_id for one email, and/or words to search for. Returns up to 6 emails, newest first.", input_schema: obj({ job_id: int, mail_id: str, words: str }, []) },
   { name: 'undo', description: "Undo the Agent's own last changes. count = how many of its past change sets to undo (default 1).", input_schema: obj({ count: int }, []) },
 ];
 
-function context(user, jobs, removed, log, focusId) {
+const READ_ONLY = new Set(['read_emails']);
+
+function context(user, jobs, removed, log, focusId, mail) {
   const now = new Date().toLocaleString('en-CA', { timeZone: user.tz || 'Asia/Jerusalem', dateStyle: 'full', timeStyle: 'short' });
   const Jx = jobs.map(j => [
     `<job id="${j.id}"${j.id === focusId ? ' open_now="true"' : ''}>`,
@@ -42,18 +46,20 @@ function context(user, jobs, removed, log, focusId) {
     return `- ${d10(r.item_at || r.at)} ${r.src === 'calendar' ? 'Calendar' : 'Email'} from ${clip(r.sender, 60)}: "${clip(r.subject, 90)}"` +
       (x.company || x.note ? ` -> ${[x.company, x.note].filter(Boolean).join(': ')}` : '') + (x.why ? ` (${clip(x.why, 120)})` : '') + (x.id ? ` [${r.src === 'calendar' ? 'event' : 'mail'}:${x.id}]` : '');
   }).join('\n');
-  return `Now: ${now}\nUser: ${user.name || 'the user'}\nAuto-close after quiet days: ${user.close_days} (0 = never)\n\n<jobs>\n${Jx || '(no jobs yet)'}\n</jobs>\n\n<removed_jobs>\n${R || '(none)'}\n</removed_jobs>\n\n<email_and_calendar_log newest_first="true">\n${L || '(nothing read yet)'}\n</email_and_calendar_log>`;
+  return `Now: ${now}\nUser: ${user.name || 'the user'}\nAuto-close after quiet days: ${user.close_days} (0 = never)\nEmail reading: ${mail.on ? `on (${mail.saved} job emails saved; use read_emails)` : mail.connected ? 'off' : 'off (Gmail not connected)'}\n\n<jobs>\n${Jx || '(no jobs yet)'}\n</jobs>\n\n<removed_jobs>\n${R || '(none)'}\n</removed_jobs>\n\n<email_and_calendar_log newest_first="true">\n${L || '(nothing read yet)'}\n</email_and_calendar_log>`;
 }
 
 const SYSTEM = `You are the Agent inside JobImp, a calm job search app. You help one job seeker with their own search.
 You know all their jobs and what was read from their Gmail and Calendar (given below). Answer from that data only. If the data does not say, say so plainly. Never invent companies, dates or replies.
-Style: very short, simple, friendly words. Plain text, no markdown, no headers. Use short numbered lines for lists. Max about 80 words unless the user asks for more. Use dates like "Wed Nov 25".
+Style: clear, short and to the point. Simple everyday words, short sentences. Max about 60 words unless the user asks for more. No headers, no intro, no recap. Use dates like "Wed Nov 25".
+Layout: start with the answer in one short line. For a list, use numbered items, one item per line, with a blank line between items. Start each item with a bold title, then a dash and one short line, e.g. "1. **[Wiz](job:12), Product Manager** - fits your AI focus, asks for 3+ years." Use **bold** only for item titles, no other markdown.
 You can do anything the user can do with their jobs, using your tools: change status, add notes, rename company or role, change applied date, add, remove, restore and merge jobs, set auto-close days, and undo your own changes.
 Statuses: Saved = not applied yet. Applied = the application was sent or confirmed and the company has not moved it forward yet. In process = there was any HR call, test or home assignment, presentation, interview, references or offer talk; it stays In process while waiting for an answer after an interview, until an offer or close. Never move a job that had any of those steps back to Applied. Offer = got an offer. Closed = rejected, withdrawn, or no news for the auto-close days.
 Only change things when the user asks, or clearly tells you news that means a change (e.g. "I got an interview at X" means move X to In process; a rejection means move it to Closed). If it is unclear which job or what to change, ask first. Make all needed changes in one go.
 After changes, check each tool result ("now" shows the saved values) and list each change on its own line with a link to it, e.g. "1. [ScaleOps](job:12): role is now Revenue Operations Manager". If a change did not save, say so. The user can always ask you to undo.
 Gmail and Calendar are read only: you never send, edit or delete anything there. You can write a draft email for the user to copy and send themselves. You cannot disconnect Gmail; the user does that in Settings.
 What the user sees: each message may start with <screen>, the page the user is looking at right now (its text, and numbered things they can click). Use it when they say "this", "here" or ask about what they see.
+Email text: you see each email's sender and subject, not its text, unless email reading is on. When it is on, use read_emails to answer about what an email says (tasks, dates, questions, details), and link the email you used. When it is off and the user asks what an email says, say in one line that you can't see email text yet, and offer: [Turn on email reading](mailon:1).
 Pointing: to show where to click, link to a numbered item on their screen like [the Save button](point:3); it glows softly. To send them to a page use [Settings](page:settings). Pages: today, alerts (Found), jobs (My jobs), interview (Interviews), stats, settings. To open a job use job links.
 
 Privacy (answer any question about it, plainly and honestly, from these facts only):
@@ -62,8 +68,9 @@ Privacy (answer any question about it, plainly and honestly, from these facts on
 - Sent emails: one is opened only if it is a reply in a known job conversation, or it goes To/Cc a company in My jobs.
 - All other emails, sent or received, are never opened, never sent to AI, and never stored.
 - An AI service (Anthropic's API) reads those job-related emails and events to work out the company, the step and a short reason. It is not used to train AI.
-- Saved in the app's database (Neon, in the US): your jobs and their timeline steps, a link (id) to the email behind each step, an email log (subject, sender, date, what was decided and why), and an encrypted Google sign-in key. Full email texts and attachments are not saved; files are opened straight from Gmail only when you tap them.
+- Saved in the app's database (Neon, in the US): your jobs and their timeline steps, a link (id) to the email behind each step, an email log (subject, sender, date, what was decided and why), and an encrypted Google sign-in key. Full email texts are not saved unless email reading is on. Attachments are never saved; files are opened straight from Gmail only when you tap them.
 - You can disconnect Gmail in Settings, which deletes the Google key and stops all reading. You can also remove access at myaccount.google.com/permissions.
+- Email reading (a switch next to "Agent", off unless the user turns it on): when on, the app also saves the text of the emails linked to your jobs, so the Agent can answer about them. Only those emails, never attachments. Turning it off deletes all saved email text right away.
 - Calendar: the app only looks for interview words in event titles and descriptions. Other events are never sent to AI and never saved.
 - An email or event that turns out not to be about a job leaves no trace: nothing about it is saved (only an internal id, so it is not checked twice).
 - If you are not sure about something, say so and suggest asking the team.
@@ -193,6 +200,7 @@ async function runTool(user, name, x, cs) {
       await q('update users set close_days=$2 where id=$1', [user.id, d]); user.close_days = d;
       return say(d ? `Jobs now close after ${d} quiet days` : 'Jobs no longer close by themselves');
     }
+    case 'read_emails': return M.read(user, x);
     case 'undo': {
       const r = await undoSets(user, x.count);
       if (r.ok) cs.item('Undid: ' + r.undone.join('; '));
@@ -235,6 +243,9 @@ module.exports = A.handle(async (req, res) => {
     const cs = changeSet(user, 'Undo button'); cs.item('Undid: ' + r.undone.join('; ')); await cs.save();
     return res.status(200).json({ text: 'Undone.', changed: true, changes: r.jobs });
   }
+  if (b.op === 'mailstate') return res.status(200).json(await M.state(user));
+  if (b.op === 'mailread') return res.status(200).json(await M.setOn(user, b.on === true));
+  if (b.op === 'mailfill') return res.status(200).json(await M.fill(user));
   if (b.op === 'linkold') return res.status(200).json(await linkOld(user));
   if (b.op === 'log') {
     const limit = Math.min(50, Math.max(1, +b.limit || 15)), offset = Math.max(0, +b.offset || 0);
@@ -269,10 +280,11 @@ module.exports = A.handle(async (req, res) => {
   while (msgs.length && msgs[0].role !== 'user') msgs.shift();
   if (!msgs.length || msgs[msgs.length - 1].role !== 'user') throw err(400, 'Nothing to answer.');
 
-  const [{ rows: jobs }, { rows: removed }, { rows: log }] = await Promise.all([
+  const [{ rows: jobs }, { rows: removed }, { rows: log }, mail] = await Promise.all([
     q('select * from jobs where user_id=$1 and not removed order by updated_at desc, id limit 200', [user.id]),
     q('select id, co, role from jobs where user_id=$1 and removed order by updated_at desc limit 30', [user.id]),
     q(`select at, src, item_at, sender, subject, result from ai_log where user_id=$1 and (result->>'kind') is distinct from 'none' order by coalesce(item_at, at) desc limit 150`, [user.id]),
+    M.state(user),
   ]);
   const byId = Object.fromEntries([...jobs, ...removed].map(j => [j.id, j]));
   const focus = Number.isInteger(+b.jobId) ? +b.jobId : null;
@@ -286,7 +298,7 @@ module.exports = A.handle(async (req, res) => {
 
   if (!client) { const Anthropic = require('@anthropic-ai/sdk'); client = new Anthropic(); }
   const cfg = await O.agentConfig('agent', DEF(), user.id);
-  const system = [{ type: 'text', text: cfg.prompt }, { type: 'text', text: context(user, jobs, removed, log, focus), cache_control: { type: 'ephemeral' } }];
+  const system = [{ type: 'text', text: cfg.prompt }, { type: 'text', text: context(user, jobs, removed, log, focus, mail), cache_control: { type: 'ephemeral' } }];
   const cs = changeSet(user, ask);
   let text = '';
   // Admin log: the user's question and the answer, tokens of all steps added up, and the tools used.
@@ -305,12 +317,13 @@ module.exports = A.handle(async (req, res) => {
       text: clip(text, 4000), stop: r.stop_reason, calls: calls.map(c => c.name) });
     used.push(...calls.map(c => c.name));
     if (r.stop_reason !== 'tool_use' || !calls.length) break;
-    if (plan && !cs.done.length) {
-      // Plan mode: show what would be done and wait for the user's OK.
-      const steps = calls.map(c => describe(c, byId));
+    const writes = calls.filter(c => !READ_ONLY.has(c.name));
+    if (plan && !cs.done.length && writes.length) {
+      // Plan mode: show what would be done and wait for the user's OK. Reading emails needs no OK.
+      const steps = writes.map(c => describe(c, byId));
       const out = 'Here is my plan:\n' + steps.map((s, i) => `${i + 1}. ${s}`).join('\n');
       await done(out);
-      return res.status(200).json({ text: out, plan: calls.map(c => ({ name: c.name, input: c.input })) });
+      return res.status(200).json({ text: out, plan: writes.map(c => ({ name: c.name, input: c.input })) });
     }
     msgs.push({ role: 'assistant', content: r.content });
     const results = [];

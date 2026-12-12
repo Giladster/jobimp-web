@@ -724,6 +724,33 @@ function intro(sc){
    :REAL?`I read your Gmail and calendar to track your jobs. Read only: I never send, edit or delete anything.`:`I watch your search all day. Ask anything, or tell me what to do. I always ask before I send anything.`);
 }
 function setScope(sc){scope=sc;const box=$('#threadBox');box.innerHTML='';box.appendChild(thread(sc));thread(sc).scrollTop=1e5;$('#composer').dataset.scope=sc;renderABar();renderSugg()}
+/* Email reading: off unless the user turns it on. When on, the text of job emails is saved so the Agent can answer about them. */
+let MAILR=null,mailFilling=false,mailOffered=false;
+const IC_MAIL='<svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M4 7l8 6 8-6"/></svg>';
+function mailSw(){if(!REAL||!GOOGLE.connected)return'';const on=MAILR===true;
+  return `<button class="mailsw${on?' on':''}" data-mailsw role="switch" aria-checked="${on}" aria-label="Email reading" data-tip="${on?'Email reading is on: the Agent can answer about what your job emails say. Click to turn off':'Email reading is off: the Agent sees only sender and subject. Click to turn on'}">${IC_MAIL}<span class="tgl sm${on?' on':''}"><i></i></span></button>`}
+const MAIL_OFFER=`**Want me to read your job emails?**
+Right now I only see who wrote and the subject. Turn this on and I can answer about what the emails say.
+
+For example, ask "What did Wix ask me to do?" and I'll tell you the task, the details and the due date.
+
+I only read emails linked to your jobs, never attachments. You can turn it off anytime with the switch next to Agent, and the saved text is deleted.`;
+function offerMail(sc,force){if(!REAL||!GOOGLE.connected||MAILR===true||(!force&&(MAILR!==null||mailOffered)))return;mailOffered=true;
+  say(sc,agentFmt(MAIL_OFFER),null,`<div class="acts"><button class="act pri" data-mailyes>Turn on</button><button class="act" data-mailno>Not now</button></div>`)}
+async function loadMail(){if(!REAL||!GOOGLE.connected)return;try{const d=await api('/api/agent',{op:'mailstate'});MAILR=d.on;renderABar();if(MAILR===true)fillMail();else if(MAILR===null)offerMail('main')}catch{}}
+async function fillMail(){if(mailFilling||MAILR!==true)return;mailFilling=true;
+  try{for(let i=0;i<200&&MAILR===true;i++){const d=await api('/api/agent',{op:'mailfill'});if(!d.left)break;await sleep(d.wait?30000:1500)}}catch{}
+  mailFilling=false}
+async function setMail(on,sc){
+  try{const d=await api('/api/agent',{op:'mailread',on});MAILR=d.on;renderABar();
+    const msg=on?'Email reading is on. Ask me about any job email, like "What did they ask me to send?"':'Email reading is off. I deleted the saved email text.';
+    (hist[sc]||(hist[sc]=[])).push({role:'assistant',content:msg});say(sc,agentFmt(msg));if(on)fillMail()}
+  catch{toast('Could not change that. Try again.')}}
+document.addEventListener('click',e=>{
+  if(e.target.closest('[data-mailsw]')){setMail(MAILR!==true,scope);return}
+  const y=e.target.closest('[data-mailyes],[data-mailno]');if(!y)return;y.parentElement.remove();
+  if(y.dataset.mailyes!==undefined)setMail(true,scope);
+  else api('/api/agent',{op:'mailread',on:false}).then(d=>{MAILR=d.on;renderABar();say(scope,agentFmt('OK. You can turn it on anytime with the switch next to Agent.'))}).catch(()=>{})});
 function modePill(){return REAL?`<button class="amode" data-amode data-tip="${amode()==='plan'?'Ask first: the Agent shows its plan before changing anything. Click for Auto':'Auto: the Agent just does what you ask. Click for Ask first'}">${amode()==='plan'?'Ask first':'Auto'}</button>`:''}
 function aIcons(){return `<div class="aicons"><button class="colb" data-aclear title="Clear chat" aria-label="Clear chat"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"/></svg></button><button class="colb" id="rTog" data-rtog title="Collapse the Agent" aria-label="Collapse the Agent"><svg class="i" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>`}
 /* hover labels: a small dark note that fades in over icon buttons */
@@ -753,8 +780,8 @@ document.addEventListener('click',e=>{
 });
 function renderABar(){
   const j=jobOf(scope);
-  $('#abar').innerHTML=j?`${av(j.co)}<div class="txt"><div class="t1">${esc(j.co)} agent</div><div class="t2">${esc(j.role)} · ${stl(j.status)}</div></div>${modePill()}<button class="home" data-scope-main>Main agent</button>${aIcons()}<button class="done closeA" data-closeA>Close</button>`
-    :`<div class="av spark">${I(SPARK)}</div><div class="txt"><div class="t1">Agent</div><div class="t2">Knows all your jobs <span class="kbd">/</span></div></div>${modePill()}${aIcons()}<button class="done closeA" data-closeA>Close</button>`;
+  $('#abar').innerHTML=j?`${av(j.co)}<div class="txt"><div class="t1">${esc(j.co)} agent</div><div class="t2">${esc(j.role)} · ${stl(j.status)}</div></div>${mailSw()}${modePill()}<button class="home" data-scope-main>Main agent</button>${aIcons()}<button class="done closeA" data-closeA>Close</button>`
+    :`<div class="av spark">${I(SPARK)}</div><div class="txt"><div class="t1">Agent</div><div class="t2">Knows all your jobs <span class="kbd">/</span></div></div>${mailSw()}${modePill()}${aIcons()}<button class="done closeA" data-closeA>Close</button>`;
 }
 document.addEventListener('click',e=>{
   if(e.target.closest('[data-scope-main]'))setScope('main');
@@ -766,12 +793,21 @@ $('#atoggle').onclick=()=>openAgentMobile(true);
 function findCo(t){const all=[...new Set([...jobs.map(j=>j.co),...alerts.map(a=>a.co)])];return all.find(c=>t.includes(c.toLowerCase().split(/[ .]/)[0]))}
 function statusIn(t){if(/reject|closed|delete/.test(t))return'closed';if(/reopen/.test(t))return'saved';if(/accept|offer/.test(t))return'offer';if(/interview/.test(t)&&/(move|mark|to )/.test(t))return'interview';if(/applied/.test(t)&&/(mark|move|i applied|to applied)/.test(t))return'applied';return null}
 const hist={},plans={};let planN=0,AMODE=null;
-const agentFmt=t=>esc(t).replace(/\[([^\]\n]{1,90})\]\(((?:job|step|mail|event|page|point):[\w:.\-]+|https?:\/\/[^\s)]+)\)/g,(m,txt,u)=>/^https?:/.test(u)
-    ?`<a class="alink" href="${u.replace(/&amp;/g,'&').replace(/"/g,'%22')}" target="_blank" rel="noopener">${txt}</a>`
-    :`<a class="alink" href="#" data-alink="${u}">${txt}</a>`).replace(/\n/g,'<br>');
+const agentInl=s=>esc(s).replace(/\[([^\]\n]{1,90})\]\(((?:job|step|mail|event|page|point|mailon):[\w:.\-]+|https?:\/\/[^\s)]+)\)/g,(m,txt,u)=>/^https?:/.test(u)
+    ?`<a class="alink ext" href="${u.replace(/&amp;/g,'&').replace(/"/g,'%22')}" target="_blank" rel="noopener">${txt}<svg class="ax" viewBox="0 0 10 10"><path d="M3 7l4-4M3.5 3H7v3.5"/></svg></a>`
+    :`<a class="alink" href="#" data-alink="${u}">${txt}<svg class="ax" viewBox="0 0 10 10"><path d="M4 2.5L6.5 5 4 7.5"/></svg></a>`).replace(/\*\*([^*\n]{1,160})\*\*/g,'<b>$1</b>');
+// Agent replies: short paragraphs, and numbered items with space between them.
+const agentFmt=t=>{const out=[];let para=[];const flush=()=>{if(para.length){out.push(`<p>${para.join('<br>')}</p>`);para=[]}};
+  for(const line of String(t||'').split('\n')){const l=line.trim();if(!l){flush();continue}
+    const n=/^(\d{1,2})[.)]\s+(.*)$/.exec(l),b=/^[-•]\s+(.*)$/.exec(l);
+    if(n){flush();out.push(`<div class="ali"><span class="aln">${n[1]}</span><div>${agentInl(n[2])}</div></div>`)}
+    else if(b){flush();out.push(`<div class="ali"><span class="aln dot"></span><div>${agentInl(b[1])}</div></div>`)}
+    else para.push(agentInl(l))}
+  flush();return `<div class="afmt">${out.join('')}</div>`};
 // Agent links: open the job, a step's email, an email or an event. The chat stays as it is.
 async function openALink(u){
   const [k,a,b]=u.split(':');
+  if(k==='mailon'){offerMail(scope,true);return}
   const narrow=matchMedia('(max-width:1240px)').matches;
   if(k==='job'){const j=jobs.find(x=>x.id===+a);if(!j){toast('That job is not in My jobs.');return}curJob=j;show('job',true);if(narrow)openAgentMobile(false);setTimeout(()=>flashRecent(j.id),80);return}
   if(k==='page'){const v={found:'alerts',myjobs:'jobs',interviews:'interview'}[a]||a;if(!['today','alerts','jobs','interview','stats','settings'].includes(v))return;show(v,true);if(narrow)openAgentMobile(false);setTimeout(()=>flashRecent(v),80);return}
@@ -1138,6 +1174,7 @@ async function openReal(){
   try{api('/api/jobs',{op:'tz',tz:Intl.DateTimeFormat().resolvedOptions().timeZone})}catch{}
   loadCleared();
   if(GOOGLE.importing&&GOOGLE.ai!==false)runImport();else{linkOldMail();orderSteps()}
+  loadMail();
 }
 $('#login').addEventListener('click',async e=>{
   if(e.target.closest('[data-acc="demo"]')){if($('#rem').checked)store.set('jobimp-account','demo');loadDemo();startApp();return}

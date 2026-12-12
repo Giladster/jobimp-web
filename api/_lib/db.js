@@ -87,6 +87,18 @@ create table if not exists agent_undo (
 create index if not exists agent_undo_user on agent_undo (user_id, id desc);
 alter table agent_undo add column if not exists items jsonb;
 alter table agent_undo add column if not exists ask text;
+alter table users add column if not exists mail_read boolean;
+create table if not exists mail_text (
+  user_id text not null references users(id) on delete cascade,
+  id text not null,
+  job_id int,
+  at timestamptz,
+  sender text,
+  subject text,
+  body text not null default '',
+  saved_at timestamptz not null default now(),
+  primary key (user_id, id)
+);
 create table if not exists today_items (
   user_id text not null references users(id) on delete cascade,
   key text not null,
