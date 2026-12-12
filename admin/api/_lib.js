@@ -60,7 +60,7 @@ insert into prices values ('claude-opus-5-5', 4, 20, 0.2, 5), ('claude-sonnet-5-
 
 async function q(text, params) {
   if (!process.env.DATABASE_URL) throw err(503, 'DATABASE_URL is not set in this project yet.');
-  if (!pool) pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3, idleTimeoutMillis: 10000 });
+  if (!pool) { pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3, idleTimeoutMillis: 10000 }); pool.on('error', () => {}); } // a dropped idle connection (e.g. dev copy reset) must not crash the server
   if (!ready) ready = pool.query(SCHEMA).catch(e => { ready = null; throw e; });
   await ready;
   return pool.query(text, params);

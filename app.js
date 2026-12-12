@@ -97,7 +97,7 @@ function renderAlerts(){
   $('#page').innerHTML=h;
 }
 /* search (real accounts): the search agent + LinkedIn jobs */
-const SRC={win:(()=>{try{return localStorage.getItem('jobimp-swin')||'week'}catch{return'week'}})(),cap:(()=>{try{return localStorage.getItem('jobimp-scap')||'20'}catch{return'20'}})(),seen:new Map(),srcF:'All',sites:[],words:'',id:null,res:[],shown:15,pulling:false,stage:'',left:0,plan:null,note:'',busy:false,recent:null,saved:null,allowed:false,tip:null,ask:null,failed:false};
+const SRC={win:(()=>{try{return localStorage.getItem('jobimp-swin')||'week'}catch{return'week'}})(),cap:(()=>{try{return localStorage.getItem('jobimp-scap')||'20'}catch{return'20'}})(),seen:new Map(),srcF:'All',sort:(()=>{try{return localStorage.getItem('jobimp-ssort')||'fit'}catch{return'fit'}})(),fy:'',fc:'',fr:false,fh:false,fa:false,sites:[],words:'',id:null,res:[],shown:15,pulling:false,stage:'',left:0,plan:null,note:'',busy:false,recent:null,saved:null,allowed:false,tip:null,ask:null,failed:false};
 const ymd=d=>d?String(d).slice(0,10):'';
 function postedAgo(d){if(!d)return'';const n=daysBetween(ymd(d),localIso(TODAY));return n<=0?'Today':n===1?'Yesterday':n+'d ago'}
 function planChips(p){if(!p)return'';const c=[...String(p.linkedin_keywords||'').split(/\s+OR\s+/i),p.city||'Israel',p.max_years!=null?`Up to ${p.max_years} yrs`:'',p.remote_only?'Remote':'',p.posted_days?`Last ${p.posted_days} days`:''].filter(Boolean);
@@ -118,35 +118,61 @@ function srow(r){
   </div>${r.reqs?.length?`<ul class="sreq">${r.reqs.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}</div>`;
 }
 // Progress while the sites run (Gilad): the list shows once, already sorted, when the search is done.
-const SITE_S={LinkedIn:120,Drushim:90,AllJobs:90};
-function progPct(){if(SRC.stage==='reading')return 92+Math.min(6,(SRC.readT?(Date.now()-SRC.readT)/1500:0));
-  const names=[...new Set([...(SRC.done||[]),...(SRC.sites||[]),...(SRC.failed||[])])];if(!names.length)return Math.min(10,(Date.now()-SRC.t0)/1000);
-  const el=(Date.now()-SRC.t0)/1000,per=names.map(n=>(SRC.done||[]).includes(n)||(SRC.failed||[]).includes(n)?100:Math.min(95,el/(SITE_S[n]||90)*100));
+const siteS=n=>SRC.cap==='none'?(n==='LinkedIn'?300:180):({LinkedIn:120,Drushim:90,AllJobs:90}[n]||90);
+const pNames=()=>[...new Set([...(SRC.done||[]),...(SRC.sites||[]),...(SRC.failed||[])])].sort((a,b)=>(b==='LinkedIn')-(a==='LinkedIn'));
+function progPct(){if(SRC.stage==='reading')return Math.round(90+Math.min(8,(SRC.readT?(Date.now()-SRC.readT)/1500:0)));
+  const names=pNames();if(!names.length)return Math.round(Math.min(8,(Date.now()-SRC.t0)/1000));
+  const el=(Date.now()-SRC.t0)/1000,per=names.map(n=>(SRC.done||[]).includes(n)||(SRC.failed||[]).includes(n)?100:Math.min(95,el/siteS(n)*100));
   return Math.round(per.reduce((a,b)=>a+b,0)/per.length*0.9)}
-function progHtml(){const names=[...new Set([...(SRC.done||[]),...(SRC.sites||[]),...(SRC.failed||[])])].sort((a,b)=>(b==='LinkedIn')-(a==='LinkedIn'));
-  const st=n=>(SRC.done||[]).includes(n)?'<b>✓</b>':(SRC.failed||[]).includes(n)?'<span class="sx">no answer</span>':'<span class="sspin"></span>';
-  return `<div class="sprog"><div class="sprogbar"><i style="width:${progPct()}%"></i></div>
-    <div class="sprogt">${SRC.stopping?'Stopping… keeping the jobs found so far.':SRC.stage==='reading'?'Reading and sorting the jobs…':names.length?names.map(n=>`<span class="sps">${esc(n)} ${st(n)}</span>`).join(''):'Starting the job sites…'}
-    ${!SRC.stopping&&SRC.stage!=='reading'?`<button class="link sm sstop" data-sstop>Stop</button>`:''}</div>
-    <div class="sprogn">Results show here when the search is done, best fit first. Up to 2 minutes. You can leave this page.</div></div>`}
-setInterval(()=>{if(SRC.pulling&&view==='alerts'&&!document.hidden){const b=document.querySelector('.sprogbar i');if(b)b.style.width=progPct()+'%'}},1000);
+const mmss=ms=>{const t=Math.max(0,Math.floor(ms/1000));return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
+function progHtml(){const names=pNames(),pct=progPct();
+  const pill=n=>{const d=(SRC.done||[]).includes(n),f=(SRC.failed||[]).includes(n);
+    return `<span class="spill${d?' ok':f?' bad':''}"><i class="spd">${d?I('<path d="M5 12.5l4.5 4.5L19 7.5"/>'):''}</i>${esc(n)}${f?' <em>no answer</em>':''}</span>`};
+  const title=SRC.stopping?'Stopping, keeping the jobs found so far':SRC.stage==='reading'?'Reading and sorting the jobs':names.length?'Searching job sites':'Starting the search';
+  const max=SRC.cap==='none'?'up to 5 min':'up to 2 min';
+  return `<div class="sprog" role="status" aria-live="polite">
+    <div class="sph"><span class="spt">${title}</span><span class="spp" data-spp>${pct}%</span></div>
+    <div class="sprogbar"><i style="width:${pct}%"></i></div>
+    ${names.length?`<div class="sprow">${names.map(pill).join('')}</div>`:''}
+    <div class="spfoot"><span><span data-spel>${mmss(Date.now()-SRC.t0)}</span> · ${max} · results show when it's done, so you can leave this page</span>${!SRC.stopping&&SRC.stage!=='reading'?`<button class="link sm sstop" data-sstop>Stop</button>`:''}</div></div>`}
+setInterval(()=>{if(SRC.pulling&&view==='alerts'&&!document.hidden){const p=progPct(),b=document.querySelector('.sprogbar i'),t=document.querySelector('[data-spp]'),e=document.querySelector('[data-spel]');
+  if(b)b.style.width=p+'%';if(t)t.textContent=p+'%';if(e)e.textContent=mmss(Date.now()-SRC.t0)}},1000);
+// Sort + filters on the results (Gilad, 2026-12-12): instant, in the app, no new search.
+const SORTS=[['fit','Best fit','best fit first'],['new','Newest','newest first'],['apps','Fewest applicants','fewest applicants first'],['yrs','Fewest years asked','fewest years asked first']];
+const YRS=[['','Any years'],['01','0–1 years'],['23','2–3 years'],['4','4+ years']];
+function passF(r){const y=r.years;
+  if(SRC.fy==='01'&&y!=null&&y>1)return false;if(SRC.fy==='23'&&y!=null&&(y<2||y>3))return false;if(SRC.fy==='4'&&(y==null||y<4))return false;
+  if(SRC.fc&&r.city!==SRC.fc)return false;
+  if((SRC.fr||SRC.fh)&&!((SRC.fr&&r.remote)||(SRC.fh&&r.hybrid)))return false;
+  if(SRC.fa&&r.applied)return false;return true}
+const anyF=()=>!!(SRC.fy||SRC.fc||SRC.fr||SRC.fh||SRC.fa);
+function sortRes(l){if(SRC.sort==='fit')return l;const last=v=>v==null?Infinity:v;
+  const key=SRC.sort==='new'?r=>-(r.posted?Date.parse(r.posted):-Infinity):SRC.sort==='apps'?r=>last(r.apps):r=>last(r.years);
+  return l.map((r,i)=>[r,i]).sort((a,b)=>(key(a[0])-key(b[0]))||(a[1]-b[1])).map(x=>x[0])}
+function toolsHtml(all){
+  const cities=[...all.reduce((m,r)=>r.city?m.set(r.city,(m.get(r.city)||0)+1):m,new Map())].sort((a,b)=>b[1]-a[1]).slice(0,15).map(x=>x[0]);
+  const sel=(attr,val,opts,lbl)=>`<label class="ssel${val?' on':''}"><span class="vh">${lbl}</span><select data-${attr}>${opts.map(([v,l])=>`<option value="${esc(v)}"${v===val?' selected':''}>${esc(l)}</option>`).join('')}</select></label>`;
+  const tg=(k,l)=>`<button type="button" class="chip" data-stg="${k}" aria-pressed="${!!SRC[k]}">${l}</button>`;
+  return `<div class="stools"><div class="sfl">${sel('sfy',SRC.fy,YRS,'Years asked')}${cities.length>1?sel('sfc',SRC.fc,[['','Any city'],...cities.map(c=>[c,c])],'City'):''}${tg('fr','Remote')}${tg('fh','Hybrid')}${tg('fa','Hide applied')}</div></div>`}
+const sortHtml=()=>`<label class="ssel ssrt"><span class="vh">Sort</span><select data-ssort>${SORTS.map(([v,l])=>`<option value="${v}"${v===SRC.sort?' selected':''}>Sort: ${l}</option>`).join('')}</select></label>`;
 function renderSearch(){
   const busyTxt=SRC.busy?'The search agent is reading your words…':'';
   const all=SRC.res,inF=r=>SRC.srcF==='All'||r.srcName===SRC.srcF||(r.also||[]).some(a=>a.name===SRC.srcF);
-  const filt=all.filter(inF).filter(r=>!r.close),near=all.filter(inF).filter(r=>r.close),list=filt.slice(0,SRC.shown);
+  const base=all.filter(r=>!r.close&&passF(r)),filt=sortRes(base.filter(inF)),near=all.filter(inF).filter(r=>r.close),list=filt.slice(0,SRC.shown);
   const SNAMES=['All','LinkedIn','Drushim','AllJobs'];
   let h=`<div class="ph"><h1>Search</h1></div>
   <form class="sbox" id="sForm"><textarea id="sIn" rows="1" maxlength="500" autocomplete="off" placeholder="e.g. Product manager, up to 2 years, customer success is a plus">${esc(SRC.draft??SRC.words)}</textarea><button class="pbtn pri" id="sGo"${SRC.busy?' disabled':''}>Search</button></form>
-  <div class="swin"><span>Posted in</span>${[['day','Last 24h'],['week','Last week'],['month','Last month']].map(([k,l])=>`<button type="button" class="chip" data-swin="${k}" aria-pressed="${SRC.win===k}">${l}</button>`).join('')}</div>
+  <div class="swin"><span>Posted in</span>${[['day','Last 24h'],['week','Last week'],['w2','2 weeks'],['w3','3 weeks'],['month','Last month']].map(([k,l])=>`<button type="button" class="chip" data-swin="${k}" aria-pressed="${SRC.win===k}">${l}</button>`).join('')}</div>
   <div class="swin"><span>Results</span>${[['10','10'],['20','20'],['50','50'],['none','No cap']].map(([k,l])=>`<button type="button" class="chip" data-scap="${k}" aria-pressed="${SRC.cap===k}">${l}</button>`).join('')}</div>
   ${SRC.recent?.length&&!SRC.id?`<div class="srec">${SRC.recent.slice(0,6).map(r=>`<button class="chip" data-srec="${esc(r.words)}">${esc(r.words.length>40?r.words.slice(0,40)+'…':r.words)}</button>`).join('')}</div>`:''}
   ${planChips(SRC.plan)}
   ${busyTxt?`<div class="sbusy"><span class="sspin"></span><span>${busyTxt}</span></div>`:''}${SRC.pulling?progHtml():''}
   ${SRC.note?`<div class="note">${esc(SRC.note)}</div>`:''}${SRC.failed?.length&&!SRC.pulling?`<div class="note">${esc(SRC.failed.join(' and '))} did not answer this time.</div>`:''}`;
   if(SRC.id&&!SRC.pulling){
-    if(all.length)h+=`<div class="tabsline">${SNAMES.map(n=>`<button class="${n===SRC.srcF?'on':''}" data-ssrc="${n}">${n}<span class="n">${n==='All'?all.filter(r=>!r.close).length:all.filter(r=>!r.close&&(r.srcName===n||(r.also||[]).some(a=>a.name===n))).length}</span></button>`).join('')}</div>`;
-    h+=`<div class="lblrow slbl"><div class="lbl">${filt.length?`${filt.length} jobs, best fit first`:''}</div>${SRC.words?`<button class="link sm" data-ssave>Save search</button>`:''}</div>`;
-    if(!filt.length&&!SRC.busy)h+=`<div class="empty">${SRC.pulling?'Jobs will show here as soon as they arrive.':near.length?'No exact fits yet.':'No jobs fit yet. Try fewer words.'}</div>`;
+    if(all.length)h+=`<div class="tabsline">${SNAMES.map(n=>`<button class="${n===SRC.srcF?'on':''}" data-ssrc="${n}">${n}<span class="n">${n==='All'?base.length:base.filter(r=>r.srcName===n||(r.also||[]).some(a=>a.name===n)).length}</span></button>`).join('')}</div>`;
+    if(all.length)h+=toolsHtml(all.filter(r=>!r.close));
+    h+=`<div class="lblrow slbl"><div class="lbl">${filt.length?`${filt.length} job${filt.length>1?'s':''}`:''}${anyF()?` <button class="link sm sclr" data-sclr>Clear filters</button>`:''}</div><div class="sright">${all.length?sortHtml():''}${SRC.words?`<button class="link sm" data-ssave>Save search</button>`:''}</div></div>`;
+    if(!filt.length&&!SRC.busy)h+=`<div class="empty">${SRC.pulling?'Jobs will show here as soon as they arrive.':near.length?'No exact fits yet.':anyF()?'No jobs match these filters.':'No jobs fit yet. Try fewer words.'}</div>`;
     const vis=view==='alerts'&&!document.hidden;let k=0;list.forEach(r=>{if(!SRC.seen.has(r.id))SRC.seen.set(r.id,vis?Date.now()+Math.min(k++,10)*45:0)});
     h+=`<div class="list">${list.map(srow).join('')}</div>`;
     if(filt.length>SRC.shown)h+=`<button class="pbtn smore" data-smore>Show more</button>`;
@@ -170,7 +196,7 @@ function renderSearch(){
 }
 async function runSearch(words){
   words=String(words||'').trim();if(words.length<2){toast('Type what job you are looking for.');return}
-  SRC.words=words;SRC.draft=null;SRC.busy=true;SRC.res=[];SRC.t0=Date.now();SRC.done=[];SRC.readT=0;SRC.id=null;SRC.plan=null;SRC.note='';SRC.failed=[];SRC.shown=15;SRC.pulling=false;SRC.stopping=false;SRC.srcF='All';SRC.sites=[];SRC.seen=new Map();SRC.near=false;renderSearch();
+  SRC.words=words;SRC.draft=null;SRC.busy=true;SRC.res=[];SRC.fc='';SRC.t0=Date.now();SRC.done=[];SRC.readT=0;SRC.id=null;SRC.plan=null;SRC.note='';SRC.failed=[];SRC.shown=15;SRC.pulling=false;SRC.stopping=false;SRC.srcF='All';SRC.sites=[];SRC.seen=new Map();SRC.near=false;renderSearch();
   try{const d=await api('/api/search',{op:'search',words,window:SRC.win,cap:SRC.cap});SRC.id=d.id;SRC.plan=d.plan;SRC.res=d.results||[];SRC.pulling=d.pulling;SRC.note=d.note||'';SRC.recent=null;
     if(SRC.pulling)pollSearch(d.id)}
   catch(x){toast(x.message||'Search did not work.')}
@@ -202,6 +228,10 @@ let pendApply=null;
 function askApplied(){if(!pendApply||document.hidden)return;const p=pendApply;if(Date.now()-p.at<6000)return;pendApply=null;
   const r=SRC.res.find(x=>x.id===p.id);if(!r||r.applied)return;SRC.ask={id:r.id,co:r.co};if(view==='alerts')renderSearch();else toast(`Did you apply to ${r.co}? Open Search to say.`)}
 document.addEventListener('visibilitychange',askApplied);window.addEventListener('focus',askApplied);
+$('#page').addEventListener('change',e=>{if(view!=='alerts'||!REAL)return;const d=e.target.dataset||{};
+  if('ssort' in d){SRC.sort=e.target.value;try{localStorage.setItem('jobimp-ssort',SRC.sort)}catch{}}
+  else if('sfy' in d)SRC.fy=e.target.value;else if('sfc' in d)SRC.fc=e.target.value;else return;
+  SRC.shown=15;renderSearch()});
 $('#page').addEventListener('submit',e=>{if(e.target.id==='sForm'){e.preventDefault();runSearch($('#sIn').value)}});
 $('#page').addEventListener('click',e=>{
   if(view!=='alerts'||!REAL)return;
@@ -217,6 +247,8 @@ $('#page').addEventListener('click',e=>{
     api('/api/search',{op:'stop',id}).then(d=>{if(SRC.id!==id)return;takeResults(d.results);SRC.pulling=d.pulling;SRC.stage=d.stage||'';SRC.left=d.left||0;if(!d.pulling)SRC.stopping=false;if(view==='alerts')renderSearch()}).catch(x=>{SRC.stopping=false;toast(x.message||'Could not stop.')});return}
   if(x=t('[data-scap]')){SRC.cap=x.dataset.scap;try{localStorage.setItem('jobimp-scap',SRC.cap)}catch{};renderSearch();return}
   if(x=t('[data-swin]')){SRC.win=x.dataset.swin;try{localStorage.setItem('jobimp-swin',SRC.win)}catch{};renderSearch();return}
+  if(x=t('[data-stg]')){SRC[x.dataset.stg]=!SRC[x.dataset.stg];SRC.shown=15;renderSearch();return}
+  if(t('[data-sclr]')){SRC.fy='';SRC.fc='';SRC.fr=SRC.fh=SRC.fa=false;SRC.shown=15;renderSearch();return}
   if(x=t('[data-ssrc]')){SRC.srcF=x.dataset.ssrc;SRC.shown=15;renderSearch();return}
   if(x=t('[data-srec]')){runSearch(x.dataset.srec);return}
   if(x=t('[data-srun]')){runSearch(x.dataset.srun);return}

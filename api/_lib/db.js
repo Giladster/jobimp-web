@@ -10,7 +10,7 @@ function err(status, message) { return Object.assign(new Error(message), { statu
 function getPool() {
   const url = process.env.DATABASE_URL;
   if (!url) throw err(503, 'The database is not connected yet.');
-  if (!pool) pool = new Pool({ connectionString: url, max: 3, idleTimeoutMillis: 10000 });
+  if (!pool) { pool = new Pool({ connectionString: url, max: 3, idleTimeoutMillis: 10000 }); pool.on('error', () => {}); } // a dropped idle connection (e.g. dev copy reset) must not crash the server
   return pool;
 }
 
