@@ -37,7 +37,7 @@ async function saveOne(user, id, jobId) {
 }
 
 // Save the text of emails not saved yet, a small batch per call. Returns how many are left.
-async function fill(user, n = 8, jobId) {
+async function fill(user, n = 3, jobId) {
   if (user.mail_read !== true || !user.refresh_enc) return { left: 0 };
   const all = await linked(user, jobId);
   const { rows } = await q('select id from mail_text where user_id=$1', [user.id]);
@@ -68,7 +68,7 @@ async function read(user, x) {
       if (!link) return { error: 'That email is not linked to any of your jobs.' };
       await saveOne(user, id, link.job_id).catch(() => null);
     }
-  } else if (x.job_id) await fill(user, 10, x.job_id).catch(() => null);
+  } else if (x.job_id) await fill(user, 4, x.job_id).catch(() => null);
   const words = String(x.words || '').trim().slice(0, 80);
   const where = ['user_id=$1', "body <> ''"], args = [user.id];
   if (x.mail_id) { args.push(String(x.mail_id).replace(/^mail:/, '')); where.push(`id=$${args.length}`); }

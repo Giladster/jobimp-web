@@ -764,9 +764,11 @@ I only read emails linked to your jobs, never attachments. You can turn it off a
 function offerMail(sc,force){if(!REAL||!GOOGLE.connected||MAILR===true||(!force&&(MAILR!==null||mailOffered)))return;mailOffered=true;
   say(sc,agentFmt(MAIL_OFFER),null,`<div class="acts"><button class="act pri" data-mailyes>Turn on</button><button class="act" data-mailno>Not now</button></div>`)}
 async function loadMail(){if(!REAL||!GOOGLE.connected)return;try{const d=await api('/api/agent',{op:'mailstate'});MAILR=d.on;renderABar();if(MAILR===true)fillMail();else if(MAILR===null)offerMail('main')}catch{}}
-async function fillMail(){if(mailFilling||MAILR!==true)return;mailFilling=true;
-  try{for(let i=0;i<200&&MAILR===true;i++){const d=await api('/api/agent',{op:'mailfill'});if(!d.left)break;await sleep(d.wait?30000:1500)}}catch{}
-  mailFilling=false}
+// Only one open tab saves emails at a time (a lock in this browser), a few emails per call.
+async function fillMail(){if(mailFilling||MAILR!==true)return;
+  const lock=+store.get('jobimp-mailfill')||0;if(Date.now()-lock<60e3)return;mailFilling=true;
+  try{for(let i=0;i<300&&MAILR===true;i++){store.set('jobimp-mailfill',String(Date.now()));const d=await api('/api/agent',{op:'mailfill'});if(!d.left)break;await sleep(d.wait?30000:2000)}}catch{}
+  store.set('jobimp-mailfill','0');mailFilling=false}
 async function setMail(on,sc){
   try{const d=await api('/api/agent',{op:'mailread',on});MAILR=d.on;renderABar();
     const msg=on?'Email reading is on. Ask me about any job email, like "What did they ask me to send?"':'Email reading is off. I deleted the saved email text.';
