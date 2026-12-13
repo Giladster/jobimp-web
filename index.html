@@ -610,7 +610,7 @@ button.sd.on:not(.cur) .d{outline:2px solid rgba(237,237,239,.6);outline-offset:
 .sbox textarea::placeholder{color:var(--faint)}
 .sbox .pbtn{height:44px}
 .swin{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:-4px 0 14px;font-size:13.2px;color:var(--faint)}.swin .chip{height:30px;font-size:13.2px}.sres .src{margin-left:4px;vertical-align:1px}
-.srec{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.srec .chip{height:30px;font-size:13.2px}
+.srec{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px;max-height:28px;overflow:hidden}.srec .chip{height:28px;font-size:12.8px;padding:0 11px;border:0;background:var(--surface2);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none}.srec .chip:hover{color:var(--ink)}
 .sfil{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}.sfil span{font-size:12.6px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:2px 8px}.sfil .m{border-style:dashed}
 .sstop{margin-left:6px}
 .sbusy{display:flex;align-items:center;justify-content:flex-start;text-align:left;gap:10px;font-size:14px;color:var(--muted);margin:6px 0 12px}
@@ -649,7 +649,15 @@ button.sd.on:not(.cur) .d{outline:2px solid rgba(237,237,239,.6);outline-offset:
 .sswitch[aria-checked=true]{background:var(--accent)}.sswitch[aria-checked=true] i{transform:translateX(16px);background:var(--accent-ink)}
 .spft{display:flex;align-items:center;justify-content:space-between;padding-top:12px}
 .sact{display:flex;flex-wrap:wrap;gap:6px;margin:-6px 0 14px}.sachip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 8px 0 11px;border-radius:13px;border:0;background:var(--surface2);color:var(--ink);font:inherit;font-size:12.6px;cursor:pointer}.sachip span{color:var(--faint);font-size:14px}.sachip:hover span{color:var(--ink)}
-.smo{display:none}@media (max-width:760px){.sbar .ssrt{display:none}.smo{display:flex}.sbar,.sbl{flex-wrap:nowrap;min-width:0}.sbl{width:100%}.sbl>*{flex:1 1 auto;min-width:0;justify-content:center}.sbar .ssel select{min-width:0;width:100%;text-overflow:ellipsis}}
+.sdd{position:relative;display:inline-flex}.sddb{border:0;background:transparent;font:inherit;font-size:13.4px;height:32px;padding:0 28px 0 12px;cursor:pointer;white-space:nowrap;transition:box-shadow .15s,color .15s}.sddb:hover{color:var(--ink);box-shadow:0 0 0 1px var(--faint)}
+.sdd.open .sddb{color:var(--ink);box-shadow:0 0 0 1px var(--accent)}.sdd.open .sddb::after{transform:translateY(3px) rotate(-135deg)}
+.smenu{position:absolute;top:calc(100% + 6px);left:0;z-index:40;min-width:100%;width:max-content;max-height:300px;overflow:auto;padding:5px;border-radius:12px;background:var(--surface);box-shadow:0 0 0 1px var(--line),0 16px 36px -12px rgba(0,0,0,.75);display:none;transform-origin:top left}
+.sdd.open .smenu{display:block;animation:smenu .14s ease-out both}@keyframes smenu{from{opacity:0;transform:translateY(-4px) scale(.98)}}
+.ssrt .smenu,.sddr .smenu{left:auto;right:0;transform-origin:top right}
+.smi{display:flex;align-items:center;justify-content:space-between;gap:18px;width:100%;height:32px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--muted);font:inherit;font-size:13.4px;text-align:left;cursor:pointer;white-space:nowrap}
+.smi:hover,.smi:focus-visible{background:var(--surface2);color:var(--ink);outline:none}.smi[aria-selected="true"]{color:var(--ink)}
+.smi svg{width:14px;height:14px;color:var(--accent);opacity:0}.smi[aria-selected="true"] svg{opacity:1}
+.sfbtn::after{display:none}.smo{display:none}@media (max-width:760px){.sbar .ssrt{display:none}.smo{display:flex}.sbar,.sbl{flex-wrap:nowrap;min-width:0}.sbl{width:100%}.sbl>*{flex:1 1 auto;min-width:0;justify-content:center}.sbl .sdd{flex:1 1 auto;min-width:0}.sbl .sddb{width:100%;justify-content:center;overflow:hidden;text-overflow:ellipsis}}
 .sreq{flex:0 0 230px;margin:2px 0 0 18px;padding:0 0 0 16px;font-size:12.6px;line-height:1.45;color:var(--muted)}.sreq li{margin:0 0 4px}.sreq li::marker{color:var(--faint)}
 @media (max-width:760px){.sres{flex-wrap:wrap}.sreq{flex-basis:100%;margin:8px 0 0 52px}}
 .sfade{animation:sfade .45s ease both}@keyframes sfade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.sfade{animation:none}}

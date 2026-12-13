@@ -157,18 +157,32 @@ const WINS=[['day','Last 24h'],['week','Last week'],['w2','Last 2 weeks'],['w3',
 const CAPS=[['10','10 results'],['20','20 results'],['50','50 results'],['none','All results']];
 const nF=()=>[SRC.fy,SRC.fc,SRC.fr||SRC.fh,SRC.fa].filter(Boolean).length;
 function pick(attr,val,opts,lbl,cls=''){return `<label class="ssel ${cls}"><span class="vh">${lbl}</span><select data-${attr} aria-label="${lbl}">${opts.map(([v,l])=>`<option value="${esc(v)}"${v===val?' selected':''}>${esc(l)}</option>`).join('')}</select></label>`}
+// A small styled menu instead of the plain browser dropdown.
+const CHK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+function dd(attr,val,opts,lbl,cls='',shown){const cur=(opts.find(o=>o[0]===val)||opts[0])[1];
+  return `<div class="sdd ${cls}"><button type="button" class="ssel sddb${val&&attr==='sfc'?' on':''}" data-dd aria-haspopup="listbox" aria-expanded="false" aria-label="${lbl}">${esc(shown?shown(cur):cur)}</button><div class="smenu" role="listbox" aria-label="${lbl}">${opts.map(([v,l])=>`<button type="button" role="option" class="smi" data-ddv="${attr}" data-v="${esc(v)}" aria-selected="${v===val}">${esc(l)}${CHK}</button>`).join('')}</div></div>`}
+function closeDD(){document.querySelectorAll('.sdd.open').forEach(w=>{w.classList.remove('open');w.querySelector('[data-dd]')?.setAttribute('aria-expanded','false')})}
+document.addEventListener('click',e=>{if(!e.target.closest('.sdd'))closeDD()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeDD()});
+function setDD(k,v){
+  if(k==='sfc')SRC.fc=v;
+  else if(k==='swin2'){SRC.win=v;try{localStorage.setItem('jobimp-swin',v)}catch{}}
+  else if(k==='scap2'){SRC.cap=v;try{localStorage.setItem('jobimp-scap',v)}catch{}}
+  else if(k==='ssort2'){SRC.sort=v;try{localStorage.setItem('jobimp-ssort',v)}catch{}}
+  else return;
+  SRC.shown=15;renderSearch()}
 function toolsHtml(){
   const extra=[...new Set(SRC.res.map(r=>r.city).filter(c=>c&&!CITIES.some(x=>x.toLowerCase()===c.toLowerCase())))].slice(0,8);
   const n=nF(),seg=(k,v,l)=>`<button type="button" class="sseg" data-sset="${k}:${v}" aria-pressed="${SRC[k]===v}">${l}</button>`;
   const tog=(k,l)=>`<button type="button" class="sseg" data-stg="${k}" aria-pressed="${!!SRC[k]}">${l}</button>`;
-  let h=`<div class="sbar"><div class="sbl">${pick('swin2',SRC.win,WINS,'Posted in')}${pick('scap2',SRC.cap,CAPS,'Results')}
+  let h=`<div class="sbar"><div class="sbl">${dd('swin2',SRC.win,WINS,'Posted in')}${dd('scap2',SRC.cap,CAPS,'Results')}
     <button type="button" class="ssel sfbtn${n?' on':''}" data-sfopen aria-expanded="${!!SRC.fopen}">${I('<path d="M4 6h16M7 12h10M10 18h4"/>')}Filters${n?`<b>${n}</b>`:''}</button></div>
-    ${pick('ssort2',SRC.sort,SORTS.map(([v,l])=>[v,'Sort: '+l]),'Sort by','ssrt')}</div>`;
+    ${dd('ssort2',SRC.sort,SORTS,'Sort by','ssrt',l=>'Sort: '+l)}</div>`;
   if(SRC.fopen)h+=`<div class="spanel" role="group" aria-label="Filters">
     <div class="sprw"><span class="spl">Years asked</span><div class="ssegs">${seg('fy','','Any')}${seg('fy','01','0–1')}${seg('fy','23','2–3')}${seg('fy','4','4+')}</div></div>
-    <div class="sprw"><span class="spl">City</span>${pick('sfc',SRC.fc,[['','Any city'],...[...CITIES,...extra].map(c=>[c,c])],'City')}</div>
+    <div class="sprw"><span class="spl">City</span>${dd('sfc',SRC.fc,[['','Any city'],...[...CITIES,...extra].map(c=>[c,c])],'City','sddr')}</div>
     <div class="sprw"><span class="spl">Work type</span><div class="ssegs">${tog('fr','Remote')}${tog('fh','Hybrid')}</div></div>
-    <div class="sprw smo"><span class="spl">Sort by</span>${pick('ssort2',SRC.sort,SORTS,'Sort by')}</div>
+    <div class="sprw smo"><span class="spl">Sort by</span>${dd('ssort2',SRC.sort,SORTS,'Sort by','sddr')}</div>
     <div class="sprw"><span class="spl">Hide jobs I applied to</span><button type="button" class="sswitch" role="switch" data-stg="fa" aria-checked="${!!SRC.fa}"><i></i></button></div>
     <div class="spft">${n?`<button type="button" class="link sm" data-sclr>Clear all</button>`:'<span></span>'}<button type="button" class="pbtn sm pri" data-sfopen>Done</button></div></div>`;
   else if(n){const c=[];
@@ -184,7 +198,7 @@ function renderSearch(){
   let h=`<div class="ph"><h1>Search</h1></div>
   <form class="sbox" id="sForm"><textarea id="sIn" rows="1" maxlength="500" autocomplete="off" placeholder="e.g. Product manager, up to 2 years, customer success is a plus">${esc(SRC.draft??SRC.words)}</textarea><button class="pbtn pri" id="sGo"${SRC.busy?' disabled':''}>Search</button></form>
   ${toolsHtml()}
-  ${SRC.recent?.length&&!SRC.id?`<div class="srec">${SRC.recent.slice(0,6).map(r=>`<button class="chip" data-srec="${esc(r.words)}">${esc(r.words.length>40?r.words.slice(0,40)+'…':r.words)}</button>`).join('')}</div>`:''}
+  ${SRC.recent?.length&&!SRC.id?`<div class="srec">${SRC.recent.slice(0,6).map(r=>`<button class="chip" data-srec="${esc(r.words)}" title="${esc(r.words)}">${esc(r.words)}</button>`).join('')}</div>`:''}
   ${planChips(SRC.plan)}
   ${busyTxt?`<div class="sbusy"><span class="sspin"></span><span>${busyTxt}</span></div>`:''}${SRC.pulling?progHtml():''}
   ${SRC.note?`<div class="note">${esc(SRC.note)}</div>`:''}${SRC.failed?.length&&!SRC.pulling?`<div class="note">${esc(SRC.failed.join(' and '))} did not answer this time.</div>`:''}`;
@@ -248,12 +262,7 @@ function askApplied(){if(!pendApply||document.hidden)return;const p=pendApply;if
   const r=SRC.res.find(x=>x.id===p.id);if(!r||r.applied)return;SRC.ask={id:r.id,co:r.co};if(view==='alerts')renderSearch();else toast(`Did you apply to ${r.co}? Open Search to say.`)}
 document.addEventListener('visibilitychange',askApplied);window.addEventListener('focus',askApplied);
 $('#page').addEventListener('change',e=>{if(view!=='alerts'||!REAL)return;const d=e.target.dataset||{};
-  if('sfc' in d)SRC.fc=e.target.value;
-  else if('swin2' in d){SRC.win=e.target.value;try{localStorage.setItem('jobimp-swin',SRC.win)}catch{}}
-  else if('scap2' in d){SRC.cap=e.target.value;try{localStorage.setItem('jobimp-scap',SRC.cap)}catch{}}
-  else if('ssort2' in d){SRC.sort=e.target.value;try{localStorage.setItem('jobimp-ssort',SRC.sort)}catch{}}
-  else return;
-  SRC.shown=15;renderSearch()});
+  const k=['sfc','swin2','scap2','ssort2'].find(k=>k in d);if(k)setDD(k,e.target.value)});
 $('#page').addEventListener('submit',e=>{if(e.target.id==='sForm'){e.preventDefault();runSearch($('#sIn').value)}});
 $('#page').addEventListener('click',e=>{
   if(view!=='alerts'||!REAL)return;
@@ -269,6 +278,8 @@ $('#page').addEventListener('click',e=>{
     api('/api/search',{op:'stop',id}).then(d=>{if(SRC.id!==id)return;takeResults(d.results);SRC.pulling=d.pulling;SRC.stage=d.stage||'';SRC.left=d.left||0;if(!d.pulling)SRC.stopping=false;if(view==='alerts')renderSearch()}).catch(x=>{SRC.stopping=false;toast(x.message||'Could not stop.')});return}
   if(x=t('[data-scap]')){SRC.cap=x.dataset.scap;try{localStorage.setItem('jobimp-scap',SRC.cap)}catch{};renderSearch();return}
   if(x=t('[data-swin]')){SRC.win=x.dataset.swin;try{localStorage.setItem('jobimp-swin',SRC.win)}catch{};renderSearch();return}
+  if(x=t('[data-dd]')){const w=x.parentElement,o=!w.classList.contains('open');closeDD();if(o){w.classList.add('open');x.setAttribute('aria-expanded','true')}return}
+  if(x=t('[data-ddv]')){setDD(x.dataset.ddv,x.dataset.v);return}
   if(t('[data-sfopen]')){SRC.fopen=!SRC.fopen;renderSearch();return}
   if(x=t('[data-sset]')){const [k,v]=x.dataset.sset.split(':');SRC[k]=v;SRC.shown=15;renderSearch();return}
   if(x=t('[data-sx]')){const k=x.dataset.sx;SRC[k]=k==='fy'||k==='fc'?'':false;SRC.shown=15;renderSearch();return}
