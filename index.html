@@ -40,7 +40,8 @@ svg.i{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.6;stro
 .app.lcol .sideh{font-size:0;padding:18px 0 6px;border-bottom:1px solid var(--line);margin:0 8px 8px}
 .app.lcol .sj{justify-content:center;padding:8px 0}
 .app.lcol .sj .nm{display:none}
-.app.lcol .me{justify-content:center;padding:14px 0 0}
+.app.lcol .me{justify-content:center;padding:9px 0}
+.app.lcol .memenu{right:auto;width:230px}
 .app.lcol .me>:not(.av){display:none}
 .app.lcol .gsync{font-size:0;justify-content:center}
 /* agent rail when collapsed */
@@ -100,7 +101,18 @@ svg.i{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.6;stro
 .sj.on{background:var(--surface);color:var(--ink)}
 .sj .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sj .st{font-size:0;gap:0}
-.me{display:flex;align-items:center;gap:10px;padding:14px 10px 0;border-top:1px solid var(--line);font-size:14.9px;color:var(--muted)}
+.mewrap{position:relative;border-top:1px solid var(--line);padding-top:10px}
+.me{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border-radius:10px;font-size:14.9px;color:var(--ink);text-align:left;transition:background .2s}
+.me:hover,.me[aria-expanded="true"]{background:var(--surface2)}
+.me .av{background:var(--accent);color:var(--accent-ink)}
+.me #meName{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.me .mecv{width:16px;height:16px;color:var(--muted)}
+.memenu{position:absolute;left:0;right:0;min-width:200px;bottom:calc(100% + 6px);background:var(--surface2);border-radius:12px;box-shadow:0 0 0 1px var(--line),0 18px 50px -16px rgba(0,0,0,.9);padding:6px;z-index:40}
+.memenu button{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border-radius:8px;font-size:14.5px;color:var(--ink);text-align:left;position:relative}
+.memenu button:hover{background:rgba(255,255,255,.06)}
+.memenu .danger{color:#ef8a82}
+.memenu .tip{position:fixed;white-space:normal;text-align:left;font-weight:400;width:240px;padding:10px 12px;border-radius:10px;background:#2a2a2f;color:var(--ink);font-size:13px;line-height:1.4;box-shadow:0 0 0 1px var(--line),0 12px 30px -10px rgba(0,0,0,.9);opacity:0;visibility:hidden;transition:opacity .15s;pointer-events:none}
+.memenu .danger:hover .tip,.memenu .danger:focus .tip{opacity:1;visibility:visible}
 .wa{margin-left:auto;font-size:12.6px;color:var(--s-offer)}
 
 /* main */
@@ -434,7 +446,7 @@ svg.chart .vl{fill:var(--ink);font-size:12.6px}
   .navl{flex-direction:row}
   .nv{white-space:nowrap;padding:6px 10px}
   .nv .ct,.nv .dot,.nv svg.i{display:none}
-  .sideh,.sjobs,.me{display:none}
+  .sideh,.sjobs,.mewrap{display:none}
   .main{overflow:visible}
   .wrap{padding:22px 16px 90px}
   .grid2{grid-template-columns:1fr}
@@ -521,7 +533,7 @@ body.is-dragging,body.is-dragging *{cursor:grabbing!important}
 .sw{border:0;background:none;color:var(--faint)}
 .sw:hover{color:var(--ink)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-.gsync{font-size:12.5px;color:var(--faint);padding:10px 10px 8px;display:flex;align-items:center;gap:7px;line-height:1.3}
+.gsync{font-size:13.5px;color:var(--ink);margin:10px 0;padding:10px 12px;border-radius:10px;background:var(--surface);box-shadow:0 0 0 1px var(--line);display:flex;align-items:center;gap:8px;line-height:1.3}
 /* collapsible: smooth open/close for any section */
 .coll{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .32s cubic-bezier(.2,.7,.2,1),opacity .24s ease;visibility:hidden}
 .coll.open{grid-template-rows:1fr;opacity:1;visibility:visible}
@@ -569,7 +581,9 @@ body.is-dragging,body.is-dragging *{cursor:grabbing!important}
 .logr .t3{margin-top:3px}
 .logr .did b,.logr .why b{font-weight:500;color:var(--muted)}
 .logr .why{font-size:13.6px;color:var(--muted);margin-top:3px;line-height:1.4}
-.gsync .glink{color:inherit;text-decoration:underline;text-underline-offset:3px}
+.gsync.cta{padding:0;background:none;box-shadow:none}
+.gsync .glink{display:block;width:100%;text-align:center;padding:11px 12px;border-radius:10px;background:var(--accent);color:var(--accent-ink);font-weight:500;text-decoration:none}
+.gsync .glink:hover{filter:brightness(1.08)}
 .gdot{width:7px;height:7px;border-radius:50%;background:#3fb27f;flex:none}
 .gdot.off{background:#666}.gdot.busy{background:#e0a84a;animation:gpulse 1.2s ease-in-out infinite}
 @keyframes gpulse{50%{opacity:.35}}
@@ -731,7 +745,12 @@ body.noagent .agent,body.noagent .atoggle{display:none!important}
     <div class="sideh">Active jobs</div>
     <div class="sjobs" id="sjobs"></div>
     <div class="gsync" id="gsync" hidden></div>
-    <div class="me"><div class="av sm" id="meAv">G</div><span id="meName">Gilad</span><button class="wa sw" data-switch title="Sign out and switch account">Switch</button></div>
+    <div class="mewrap"><button class="me" id="meBtn" aria-haspopup="menu" aria-expanded="false" title="Account"><div class="av sm" id="meAv">G</div><span id="meName"></span><svg class="i mecv" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+      <div class="memenu" id="meMenu" role="menu" hidden>
+        <button role="menuitem" data-switch><svg class="i" viewBox="0 0 24 24"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg>Switch account</button>
+        <button role="menuitem" data-logout><svg class="i" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/></svg>Log out</button>
+        <button role="menuitem" class="danger" data-delacc><svg class="i" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/></svg>Delete account<span class="tip">Deletes everything about you: jobs, searches, chats, emails read, reminders and your Google link. Can't be undone.</span></button>
+      </div></div>
   </aside>
 
   <main class="main" id="main"><div class="wrap" id="page"></div></main>
@@ -758,13 +777,8 @@ body.noagent .agent,body.noagent .atoggle{display:none!important}
 <div class="login" id="login" hidden>
   <div class="lbox">
     <div class="logo">Job<span>Imp</span></div>
-    <h1>Choose an account</h1>
-    <p>Pick the sample data or your real job search.</p>
-    <button class="acc" data-acc="gilad"><div class="av">G</div><div class="txt"><div class="t1">Gilad</div><div class="t2">Real data from your Gmail and calendar</div></div><span class="chev">›</span></button>
-    <div class="coll" id="pwColl"><div>
-    <form class="pw" id="pwRow"><input id="pw" type="password" placeholder="Password" autocomplete="current-password" aria-label="Password"><button class="pbtn pri">Sign in</button></form>
-    <label class="rem" id="remRow"><input type="checkbox" id="rem" checked> Stay logged in</label>
-    </div></div>
+    <h1>Sign in</h1>
+    <p>Sign in with Google, or try the demo.</p>
     <div class="lerr" id="loginErr" role="status"></div>
     <a class="acc gbtn" id="gBtn" href="/api/google?start=1" hidden><div class="av g">G</div><div class="txt"><div class="t1">Continue with Google</div><div class="t2">Reads your job emails and calendar. Read only.</div></div><span class="chev">›</span></a>
     <button class="acc" data-acc="demo"><div class="av">D</div><div class="txt"><div class="t1">Demo account</div><div class="t2">Sample jobs, nothing real</div></div><span class="chev">›</span></button>

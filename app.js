@@ -79,7 +79,7 @@ const hrow=(ic,t1,t2,cmd)=>`<button class="row" data-cmd="${esc(cmd)}"><span cla
 function renderToday(){
   if(REAL)return renderTodayReal();
   const nNew=alerts.filter(a=>a.tag==='new').length;
-  $('#page').innerHTML=`<div class="hero"><div class="d">Monday, November 16</div><h2>Good morning, Gilad.</h2><p>Here’s what changed since yesterday.</p></div>
+  $('#page').innerHTML=`<div class="hero"><div class="d">Monday, November 16</div><h2>Good morning, Alex.</h2><p>Here’s what changed since yesterday.</p></div>
   <div class="kpis">
     <div class="kpi"><div class="l">New jobs</div><div class="v">${nNew}</div><div class="d">2 fake reposts hidden</div></div>
     <div class="kpi"><div class="l">Waiting on reply</div><div class="v">${jobs.filter(j=>j.status==='applied').length}</div><div class="d">1 is late</div></div>
@@ -1023,10 +1023,10 @@ function handle(raw,sc){
   if(/flagged|repost/.test(t)){reply(sc,'AppsFlyer posted the same job 3 times since August. 9 users applied and none got a reply.');return}
   if(/fits me best/.test(t)){reply(sc,'Similarweb, Growth. Posted 1 hour ago on their own site, and they reply in about 5 days.',[['Add it','Add Similarweb']]);return}
   if(/follow/.test(t)&&job){reply(sc,`A follow-up for ${esc(job.co)}. I'll send it only when you approve.`,[['Approve and send','send follow-up '+job.co],['Shorter','shorter']],
-    `<div class="draft">Hi${REAL?'':' Maya'},\nI applied for the ${esc(job.role)} role and wanted to check in. I'm still very interested.\nThanks,\nGilad</div>`);return}
+    `<div class="draft">Hi${REAL?'':' Maya'},\nI applied for the ${esc(job.role)} role and wanted to check in. I'm still very interested.\nThanks,\n${esc(REAL?ME:'Alex')}</div>`);return}
   if(/^send follow-up/.test(t)&&job&&REAL){reply(sc,'I never send from your Gmail. Copy the draft and send it yourself.');return}
   if(/^send follow-up/.test(t)&&job){job.tl.unshift(['Today','Follow-up sent']);reply(sc,'Sent from your Gmail. I’ll tell you when they reply.');return}
-  if(/shorter/.test(t)){reply(sc,'Shorter:',null,'<div class="draft">Hi Maya, checking in on my application. Still very interested. Thanks, Gilad</div>');return}
+  if(/shorter/.test(t)){reply(sc,'Shorter:',null,'<div class="draft">Hi Maya, checking in on my application. Still very interested. Thanks, '+esc(REAL?ME:'Alex')+'</div>');return}
   if(REAL&&/(prep|salary|cv|negotiate|good offer|hiring there|went wrong|similar|repeat most|best time|^mock$|flagged|repost|fits me best|^add|save )/.test(t)){reply(sc,'That part still runs on sample data, so I won’t guess for your real account yet.');return}
   if(/prep/.test(t)){const c=job?job.co:'Monday.com';reply(sc,`For ${esc(c)} on Tuesday:<br>1. Pause after each answer. You talked 68% last time.<br>2. Others were asked: "A metric dropped 20%. What do you do?"<br>3. Ask about team size.`,[['Practice a question','mock']]);return}
   if(t==='mock'){reply(sc,'"How do you pick what to build next?" Answer by voice or text.');return}
@@ -1260,7 +1260,7 @@ function startApp(){jobsMode=jobsDefault();
   view='today';curJob=null;for(const k in threads)delete threads[k];
   setScope('main');show('today');
 }
-function showLogin(){$('#login').hidden=false;$('#pwColl').classList.remove('open');$('#loginErr').textContent='';$('#gBtn').hidden=!GOOGLE_ON}
+function showLogin(){$('#login').hidden=false;$('#loginErr').textContent='';$('#gBtn').hidden=!GOOGLE_ON}
 setTimeout(()=>{const app=$('.app');app.style.transition='none';if(store.get('jobimp-col-l'))setCol('l',true);if(store.get('jobimp-col-r'))setCol('r',true);requestAnimationFrame(()=>requestAnimationFrame(()=>app.style.transition=''))},0);
 const store={get:k=>{try{return localStorage.getItem(k)}catch{return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch{}},del:k=>{try{localStorage.removeItem(k)}catch{}}};
 let GOOGLE_ON=false;
@@ -1297,16 +1297,34 @@ async function openReal(){
   loadMail();loadRems(true);
 }
 $('#login').addEventListener('click',async e=>{
-  if(e.target.closest('[data-acc="demo"]')){if($('#rem').checked)store.set('jobimp-account','demo');loadDemo();startApp();return}
-  if(e.target.closest('[data-acc="gilad"]')){$('#pwColl').classList.add('open');setTimeout(()=>$('#pw').focus(),60);return}
+  if(e.target.closest('[data-acc="demo"]')){store.set('jobimp-account','demo');loadDemo();startApp();return}
 });
-$('#pwRow').onsubmit=async e=>{
-  e.preventDefault();const err=$('#loginErr');err.textContent='Checking…';
-  try{const d=await api('/api/login',{password:$('#pw').value,remember:$('#rem').checked});
-    $('#pw').value='';if(d.token)store.set('jobimp-token',d.token);store.set('jobimp-account','gilad');err.textContent='';await openReal();
-  }catch(x){err.textContent=x.message||'Could not sign in.'}
-};
-document.addEventListener('click',e=>{if(e.target.closest('[data-switch]')){signOut();REAL=false;closeModal();openAgentMobile(false);showLogin()}});
+/* Account menu (sidebar bottom): switch account, log out, delete account */
+function meMenu(open){const m=$('#meMenu'),b=$('#meBtn');if(!m)return;m.hidden=!open;b.setAttribute('aria-expanded',String(open))}
+function toLogin(){signOut();REAL=false;meMenu(false);closeModal();openAgentMobile(false);showLogin()}
+document.addEventListener('click',e=>{
+  if(e.target.closest('#meBtn')){meMenu($('#meMenu').hidden);return}
+  if(!e.target.closest('#meMenu'))meMenu(false);
+  if(e.target.closest('[data-switch]')||e.target.closest('[data-logout]')){toLogin();return}
+  if(e.target.closest('[data-delacc]')){meMenu(false);askDelete();return}
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')meMenu(false)});
+document.addEventListener('mouseover',e=>{const d=e.target.closest('[data-delacc]');if(!d)return;const tip=d.querySelector('.tip');if(!tip)return;const r=d.getBoundingClientRect();tip.style.left=(r.right+10)+'px';tip.style.top=Math.max(8,r.bottom-tip.offsetHeight)+'px'});
+function askDelete(){
+  if(!REAL){openModal('Delete account',`<div class="t2">This is the demo account. There is nothing saved about you. You will just go back to the sign in screen.</div><div style="margin-top:16px"><button class="pbtn" id="delGo">Leave demo</button></div>`);$('#delGo').onclick=()=>{store.del('jobimp-account');toLogin()};return}
+  openModal('Delete account',`<div class="t2">This deletes <b>everything</b> JobImp has about you: your jobs, searches, Agent chats, emails we read, reminders, notes and your Google link. You can't undo this.</div>
+    <div class="t2" style="margin-top:12px">Type <b>DELETE</b> to confirm.</div>
+    <input id="delTxt" autocomplete="off" style="margin-top:8px;width:100%;max-width:260px;padding:10px 12px;border-radius:10px;background:var(--surface);color:var(--ink);border:1px solid var(--line)">
+    <div class="lerr" id="delErr"></div>
+    <div style="margin-top:6px"><button class="pbtn" id="delGo" disabled style="background:#c4554d;color:#fff;opacity:.5">Delete my account</button></div>`);
+  const t=$('#delTxt'),g=$('#delGo');t.focus();
+  t.oninput=()=>{const ok=t.value.trim().toUpperCase()==='DELETE';g.disabled=!ok;g.style.opacity=ok?1:.5};
+  g.onclick=async()=>{g.disabled=true;$('#delErr').textContent='Deleting…';
+    try{await api('/api/login',{deleteAccount:true,confirm:'DELETE'});
+      for(const k of Object.keys(localStorage))if(k.startsWith('jobimp-'))store.del(k);
+      REAL=false;closeModal();openAgentMobile(false);showLogin();toast('Your account and all your data were deleted.');
+    }catch(x){$('#delErr').textContent=x.message||'Could not delete. Try again.';g.disabled=false}};
+}
 (async function autoLogin(){
   const msg={connected:'',denied:'Google sign-in was canceled.',failed:'Google sign-in did not work. Try again.',taken:'That Google account is already used by another JobImp account.',off:'Google sign-in is not set up yet.'};
   const gq=new URLSearchParams(location.search).get('google');if(gq)history.replaceState(null,'',location.pathname);
@@ -1314,9 +1332,8 @@ document.addEventListener('click',e=>{if(e.target.closest('[data-switch]')){sign
   if(gq&&msg[gq])toast(msg[gq]);
   try{
     if(me){await openReal();if(gq==='connected')toast('Gmail connected. Reading your job emails…');return}
-    const acc=store.get('jobimp-account'),tok=store.get('jobimp-token');
+    const acc=store.get('jobimp-account');
     if(acc==='demo'){loadDemo();startApp();return}
-    if(acc==='gilad'&&tok){await api('/api/login',{token:tok});await openReal();return}
   }catch(x){if(x.status===401)signOut()}
   showLogin();
 })();
@@ -1344,7 +1361,8 @@ function renderGoogle(){
   if(!REAL){el.hidden=true;return}
   el.hidden=false;
   if(!GOOGLE.available){el.innerHTML=`<span class="gdot off"></span>Gmail not linked yet`;return}
-  if(!GOOGLE.connected){el.innerHTML=`<a class="glink" href="/api/google?start=1">Connect Gmail &amp; Calendar</a>`;return}
+  el.classList.toggle('cta',!GOOGLE.connected);
+  if(!GOOGLE.connected){el.innerHTML=`<a class="glink" href="/api/google?start=1">Sync Gmail &amp; Calendar</a>`;return}
   if(GOOGLE.ai===false){el.innerHTML=`<span class="gdot off"></span>Gmail linked · waiting for AI key`;el.title=`Read only: ${GOOGLE.email||''}`;return}
   el.innerHTML=importing||GOOGLE.importing?`<span class="gdot busy"></span>Reading your Gmail…`:`<span class="gdot"></span>Gmail live · ${esc(agoMin(GOOGLE.lastSync)||'waiting')}`;
   el.title=`Read only: ${GOOGLE.email||''}`;
@@ -1484,7 +1502,10 @@ function renderSettings(){
       <div class="logh"><div class="t2">What the Agent read in your email, what it changed in your jobs, and why. Nothing is changed in Gmail.</div>
       <button class="pbtn sm" id="logTog" aria-expanded="${LOGST.open}">${LOGST.open?'Hide log':'Show log'}</button></div>
       <div class="coll${LOGST.open?' open':''}" id="logColl"><div><div id="logBody">${logHtml()}</div></div></div>
-`:''}`;
+`:''}
+    <div class="lbl">Account</div>
+    <div class="t2">Signed in as <b>${esc(REAL?ME:'Demo account')}</b></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="pbtn sm" data-switch>Switch account</button><button class="pbtn sm" data-logout>Log out</button><button class="pbtn sm" data-delacc style="color:#ef8a82" title="Deletes everything about you: jobs, searches, chats, emails read, reminders and your Google link. Can't be undone.">Delete account</button></div>`;
   $('#saveClose').onclick=saveClose;
   if(REAL)api('/api/login').then(d=>{const el=$('#credits');if(el)el.innerHTML=creditsHtml(d.credits)}).catch(()=>{const el=$('#credits');if(el)el.innerHTML=creditsHtml(null)});
   if(REAL)$('#logTog').onclick=toggleLog;
