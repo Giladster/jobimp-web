@@ -22,7 +22,7 @@ const DEMO_RECS=[{id:'r1',co:'Monday.com',label:'1st round with Noa',date:'Nov 1
 let STEPS_LEFT=0,jobs=[],alerts=[],recordings=[],REAL=false,REPLY={},ME='',GOOGLE={},VER='',SETTINGS={closeDays:16};
 const DEMO_REPLY={Wix:[4,6,8],Riskified:[3,5,7],'Monday.com':[2,4,6],Playtika:[8,12,16],Gong:[5,9,13],Lemonade:[3,6,9],Fiverr:[3,5,8],Similarweb:[3,5,7]};
 let tlMode='Timeline';
-let view='today',jobsMode='list',jobTab='applied',srcTab='All',curJob=null,scope='main',recMode=0;
+let view='today',jobsMode='board',jobTab='applied',srcTab='All',curJob=null,scope='main',recMode=0;
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const av=(co,c='')=>`<div class="av ${c}">${esc(co[0])}</div>`;
@@ -33,8 +33,24 @@ const I=p=>`<svg class="i" viewBox="0 0 24 24">${p}</svg>`;
 const SPARK='<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>';
 function toast(t,undo){const el=$('#toast');el.innerHTML=esc(t)+(undo?' <button class="link" data-undo>Undo</button>':'');el.classList.toggle('act',!!undo);el.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('on','act'),undo?5000:2200)}
 
+/* features the admin turned on/off (admin app, Features tab). Admins get all, with a "Hidden" tag on what users don't see. */
+let FEAT={},HID=[];
+const fon=k=>FEAT[k]!==false;
+const PAGEF={today:'page_today',history:'page_today',alerts:'page_alerts',jobs:'page_jobs',job:'page_jobs',interview:'page_interview',stats:'page_stats'};
+const pageOn=v=>!PAGEF[v]||fon(PAGEF[v]);
+function setFeat(d){FEAT=(d&&d.flags)||{};HID=(d&&d.hidden)||[];applyFeat()}
+function applyFeat(){
+  document.querySelectorAll('#nav .nv').forEach(b=>{const k=PAGEF[b.dataset.v];b.hidden=!!k&&!fon(k);
+    let t=b.querySelector('.hidtag');if(k&&HID.includes(k)){if(!t)b.insertAdjacentHTML('beforeend','<span class="hidtag">Hidden</span>')}else if(t)t.remove()});
+  document.body.classList.toggle('noagent',!fon('agent'));
+  $('#mic').hidden=!fon('voice');
+  let a=$('#agentHid');if(HID.includes('agent')){if(!a)$('#agent').insertAdjacentHTML('afterbegin','<span class="hidtag" id="agentHid" title="Turned off for users in the admin app">Hidden from users</span>')}else if(a)a.remove();
+  if(!pageOn(view)&&$('#page').innerHTML)show(view);
+}
+
 /* navigation */
 function show(v,keepScope){
+  if(!pageOn(v))v=['today','alerts','jobs','interview','stats'].find(pageOn)||'settings';
   view=v;closeModal();NOPEN=false;if(v==='settings'){LOGST.open=false;LOGST.rows=null;ALOG.open=false;ALOG.rows=null}
   document.querySelectorAll('.nv').forEach(b=>b.classList.toggle('on',b.dataset.v===(v==='job'?'jobs':v==='history'?'today':v)));
   $('#main').scrollTop=0;
@@ -97,7 +113,7 @@ function renderAlerts(){
   $('#page').innerHTML=h;
 }
 /* search (real accounts): the search agent + LinkedIn jobs */
-const SRC={win:(()=>{try{return localStorage.getItem('jobimp-swin')||'week'}catch{return'week'}})(),cap:(()=>{try{return localStorage.getItem('jobimp-scap')||'20'}catch{return'20'}})(),seen:new Map(),srcF:'All',sites:[],words:'',id:null,res:[],shown:15,pulling:false,stage:'',left:0,plan:null,note:'',busy:false,recent:null,saved:null,allowed:false,tip:null,ask:null,failed:false};
+const SRC={win:(()=>{try{return localStorage.getItem('jobimp-swin')||'week'}catch{return'week'}})(),cap:(()=>{try{return localStorage.getItem('jobimp-scap')||'20'}catch{return'20'}})(),seen:new Map(),srcF:'All',sort:(()=>{try{return localStorage.getItem('jobimp-ssort')||'fit'}catch{return'fit'}})(),fy:'',fc:'',fr:false,fh:false,fa:false,sites:[],words:'',id:null,res:[],shown:15,pulling:false,stage:'',left:0,plan:null,note:'',busy:false,recent:null,saved:null,allowed:false,tip:null,ask:null,failed:false};
 const ymd=d=>d?String(d).slice(0,10):'';
 function postedAgo(d){if(!d)return'';const n=daysBetween(ymd(d),localIso(TODAY));return n<=0?'Today':n===1?'Yesterday':n+'d ago'}
 function planChips(p){if(!p)return'';const c=[...String(p.linkedin_keywords||'').split(/\s+OR\s+/i),p.city||'Israel',p.max_years!=null?`Up to ${p.max_years} yrs`:'',p.remote_only?'Remote':'',p.posted_days?`Last ${p.posted_days} days`:''].filter(Boolean);
@@ -117,23 +133,95 @@ function srow(r){
     </div>${SRC.tip===r.id?`<div class="stip">When the company's "thanks for applying" email reaches your Gmail, we mark it Applied by ourselves. No email? Tap Applied, and we open a card for this job in My jobs.</div>`:''}
   </div>${r.reqs?.length?`<ul class="sreq">${r.reqs.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}</div>`;
 }
+// Progress while the sites run (Gilad): the list shows once, already sorted, when the search is done.
+const siteS=n=>SRC.cap==='none'?(n==='LinkedIn'?300:180):({LinkedIn:120,Drushim:90,AllJobs:90}[n]||90);
+const pNames=()=>[...new Set([...(SRC.done||[]),...(SRC.sites||[]),...(SRC.failed||[])])].sort((a,b)=>(b==='LinkedIn')-(a==='LinkedIn'));
+function progPct(){if(SRC.stage==='reading')return Math.round(90+Math.min(8,(SRC.readT?(Date.now()-SRC.readT)/1500:0)));
+  const names=pNames();if(!names.length)return Math.round(Math.min(8,(Date.now()-SRC.t0)/1000));
+  const el=(Date.now()-SRC.t0)/1000,per=names.map(n=>(SRC.done||[]).includes(n)||(SRC.failed||[]).includes(n)?100:Math.min(95,el/siteS(n)*100));
+  return Math.round(per.reduce((a,b)=>a+b,0)/per.length*0.9)}
+const mmss=ms=>{const t=Math.max(0,Math.floor(ms/1000));return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
+function progHtml(){const names=pNames(),pct=progPct();
+  const pill=n=>{const d=(SRC.done||[]).includes(n),f=(SRC.failed||[]).includes(n);
+    return `<span class="spill${d?' ok':f?' bad':''}"><i class="spd">${d?I('<path d="M5 12.5l4.5 4.5L19 7.5"/>'):''}</i>${esc(n)}${f?' <em>no answer</em>':''}</span>`};
+  const title=SRC.stopping?'Stopping, keeping the jobs found so far':SRC.stage==='reading'?'Reading and sorting the jobs':names.length?'Searching job sites':'Starting the search';
+  const max=SRC.cap==='none'?'up to 5 min':'up to 2 min';
+  return `<div class="sprog" role="status" aria-live="polite">
+    <div class="sph"><span class="spt">${title}</span><span class="spp" data-spp>${pct}%</span></div>
+    <div class="sprogbar"><i style="width:${pct}%"></i></div>
+    ${names.length?`<div class="sprow">${names.map(pill).join('')}</div>`:''}
+    <div class="spfoot"><span><span data-spel>${mmss(Date.now()-SRC.t0)}</span> · ${max} · results show when it's done, so you can leave this page</span>${!SRC.stopping&&SRC.stage!=='reading'?`<button class="link sm sstop" data-sstop>Stop</button>`:''}</div></div>`}
+setInterval(()=>{if(SRC.pulling&&view==='alerts'&&!document.hidden){const p=progPct(),b=document.querySelector('.sprogbar i'),t=document.querySelector('[data-spp]'),e=document.querySelector('[data-spel]');
+  if(b)b.style.width=p+'%';if(t)t.textContent=p+'%';if(e)e.textContent=mmss(Date.now()-SRC.t0)}},1000);
+// Sort + filters on the results (Gilad, 2026-12-12): instant, in the app, no new search.
+const SORTS=[['fit','Best fit','best fit first'],['new','Newest','newest first'],['apps','Fewest applicants','fewest applicants first'],['yrs','Fewest years asked','fewest years asked first']];
+const YRS=[['','Any years'],['01','0–1 years'],['23','2–3 years'],['4','4+ years']];
+function passF(r){const y=r.years;
+  if(SRC.fy==='01'&&y!=null&&y>1)return false;if(SRC.fy==='23'&&y!=null&&(y<2||y>3))return false;if(SRC.fy==='4'&&(y==null||y<4))return false;
+  if(SRC.fc&&!String((r.city||'')+' '+(r.loc||'')).toLowerCase().replace(/[-']/g,' ').includes(SRC.fc.toLowerCase().replace(/[-']/g,' ')))return false;
+  if((SRC.fr||SRC.fh)&&!((SRC.fr&&r.remote)||(SRC.fh&&r.hybrid)))return false;
+  if(SRC.fa&&r.applied)return false;return true}
+const anyF=()=>!!(SRC.fy||SRC.fc||SRC.fr||SRC.fh||SRC.fa);
+function sortRes(l){if(SRC.sort==='fit')return l;const last=v=>v==null?Infinity:v;
+  const key=SRC.sort==='new'?r=>-(r.posted?Date.parse(r.posted):-Infinity):SRC.sort==='apps'?r=>last(r.apps):r=>last(r.years);
+  return l.map((r,i)=>[r,i]).sort((a,b)=>(key(a[0])-key(b[0]))||(a[1]-b[1])).map(x=>x[0])}
+// Filters + sort sit above the results (Gilad, 2026-12-12): set before a search they go to the sites too; after, they filter instantly.
+const CITIES=['Tel Aviv','Herzliya','Ramat Gan','Petah Tikva','Jerusalem','Haifa','Ra\'anana','Kfar Saba','Hod Hasharon','Netanya','Rehovot','Rishon LeZion','Holon','Or Yehuda','Rosh HaAyin','Yokneam','Be\'er Sheva','Caesarea'];
+// One calm toolbar (Gilad, 2026-12-12: "too many buttons and rows"): time, results, Filters (opens a small panel), sort on the right.
+// Active filters show as small removable chips only when set.
+const WINS=[['day','Last 24h'],['week','Last week'],['w2','Last 2 weeks'],['w3','Last 3 weeks'],['month','Last month']];
+const CAPS=[['10','10 results'],['20','20 results'],['50','50 results'],['none','All results']];
+const nF=()=>[SRC.fy,SRC.fc,SRC.fr||SRC.fh,SRC.fa].filter(Boolean).length;
+function pick(attr,val,opts,lbl,cls=''){return `<label class="ssel ${cls}"><span class="vh">${lbl}</span><select data-${attr} aria-label="${lbl}">${opts.map(([v,l])=>`<option value="${esc(v)}"${v===val?' selected':''}>${esc(l)}</option>`).join('')}</select></label>`}
+// A small styled menu instead of the plain browser dropdown.
+const CHK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+function dd(attr,val,opts,lbl,cls='',shown){const cur=(opts.find(o=>o[0]===val)||opts[0])[1];
+  return `<div class="sdd ${cls}"><button type="button" class="ssel sddb${val&&attr==='sfc'?' on':''}" data-dd aria-haspopup="listbox" aria-expanded="false" aria-label="${lbl}">${esc(shown?shown(cur):cur)}</button><div class="smenu" role="listbox" aria-label="${lbl}">${opts.map(([v,l])=>`<button type="button" role="option" class="smi" data-ddv="${attr}" data-v="${esc(v)}" aria-selected="${v===val}">${esc(l)}${CHK}</button>`).join('')}</div></div>`}
+function closeDD(){document.querySelectorAll('.sdd.open').forEach(w=>{w.classList.remove('open');w.querySelector('[data-dd]')?.setAttribute('aria-expanded','false')})}
+document.addEventListener('click',e=>{if(!e.target.closest('.sdd'))closeDD()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeDD()});
+function setDD(k,v){
+  if(k==='sfc')SRC.fc=v;
+  else if(k==='swin2'){SRC.win=v;try{localStorage.setItem('jobimp-swin',v)}catch{}}
+  else if(k==='scap2'){SRC.cap=v;try{localStorage.setItem('jobimp-scap',v)}catch{}}
+  else if(k==='ssort2'){SRC.sort=v;try{localStorage.setItem('jobimp-ssort',v)}catch{}}
+  else return;
+  SRC.shown=15;renderSearch()}
+function toolsHtml(){
+  const extra=[...new Set(SRC.res.map(r=>r.city).filter(c=>c&&!CITIES.some(x=>x.toLowerCase()===c.toLowerCase())))].slice(0,8);
+  const n=nF(),seg=(k,v,l)=>`<button type="button" class="sseg" data-sset="${k}:${v}" aria-pressed="${SRC[k]===v}">${l}</button>`;
+  const tog=(k,l)=>`<button type="button" class="sseg" data-stg="${k}" aria-pressed="${!!SRC[k]}">${l}</button>`;
+  let h=`<div class="sbar"><div class="sbl">${dd('swin2',SRC.win,WINS,'Posted in')}${dd('scap2',SRC.cap,CAPS,'Results')}
+    <button type="button" class="ssel sfbtn${n?' on':''}" data-sfopen aria-expanded="${!!SRC.fopen}">${I('<path d="M4 6h16M7 12h10M10 18h4"/>')}Filters${n?`<b>${n}</b>`:''}</button></div>
+    ${dd('ssort2',SRC.sort,SORTS,'Sort by','ssrt',l=>'Sort: '+l)}</div>`;
+  if(SRC.fopen)h+=`<div class="spanel" role="group" aria-label="Filters">
+    <div class="sprw"><span class="spl">Years asked</span><div class="ssegs">${seg('fy','','Any')}${seg('fy','01','0–1')}${seg('fy','23','2–3')}${seg('fy','4','4+')}</div></div>
+    <div class="sprw"><span class="spl">City</span>${dd('sfc',SRC.fc,[['','Any city'],...[...CITIES,...extra].map(c=>[c,c])],'City','sddr')}</div>
+    <div class="sprw"><span class="spl">Work type</span><div class="ssegs">${tog('fr','Remote')}${tog('fh','Hybrid')}</div></div>
+    <div class="sprw smo"><span class="spl">Sort by</span>${dd('ssort2',SRC.sort,SORTS,'Sort by','sddr')}</div>
+    <div class="sprw"><span class="spl">Hide jobs I applied to</span><button type="button" class="sswitch" role="switch" data-stg="fa" aria-checked="${!!SRC.fa}"><i></i></button></div>
+    <div class="spft">${n?`<button type="button" class="link sm" data-sclr>Clear all</button>`:'<span></span>'}<button type="button" class="pbtn sm pri" data-sfopen>Done</button></div></div>`;
+  else if(n){const c=[];
+    if(SRC.fy)c.push(['fy',YRS.find(x=>x[0]===SRC.fy)[1]]);if(SRC.fc)c.push(['fc',SRC.fc]);
+    if(SRC.fr)c.push(['fr','Remote']);if(SRC.fh)c.push(['fh','Hybrid']);if(SRC.fa)c.push(['fa','Hide applied']);
+    h+=`<div class="sact">${c.map(([k,l])=>`<button type="button" class="sachip" data-sx="${k}" aria-label="Remove ${esc(l)}">${esc(l)}<span>×</span></button>`).join('')}</div>`}
+  return h}
 function renderSearch(){
-  const busyTxt=SRC.busy?'The search agent is reading your words…':SRC.pulling?(SRC.stopping?'Stopping… keeping the jobs found so far.':SRC.stage==='reading'?`Reading the new jobs… ${SRC.left?SRC.left+' left':''}`:`Still searching ${SRC.sites?.length?SRC.sites.join(', '):'job sites'}… ${SRC.res.length?'new jobs join the list as they arrive.':'this takes 1 to 3 minutes. You can leave this page.'}`):'';
+  const busyTxt=SRC.busy?'The search agent is reading your words…':'';
   const all=SRC.res,inF=r=>SRC.srcF==='All'||r.srcName===SRC.srcF||(r.also||[]).some(a=>a.name===SRC.srcF);
-  const filt=all.filter(inF).filter(r=>!r.close),near=all.filter(inF).filter(r=>r.close),list=filt.slice(0,SRC.shown);
+  const base=all.filter(r=>!r.close&&passF(r)),filt=sortRes(base.filter(inF)),near=all.filter(inF).filter(r=>r.close),list=filt.slice(0,SRC.shown);
   const SNAMES=['All','LinkedIn','Drushim','AllJobs'];
   let h=`<div class="ph"><h1>Search</h1></div>
   <form class="sbox" id="sForm"><textarea id="sIn" rows="1" maxlength="500" autocomplete="off" placeholder="e.g. Product manager, up to 2 years, customer success is a plus">${esc(SRC.draft??SRC.words)}</textarea><button class="pbtn pri" id="sGo"${SRC.busy?' disabled':''}>Search</button></form>
-  <div class="swin"><span>Posted in</span>${[['day','Last 24h'],['week','Last week'],['month','Last month']].map(([k,l])=>`<button type="button" class="chip" data-swin="${k}" aria-pressed="${SRC.win===k}">${l}</button>`).join('')}</div>
-  <div class="swin"><span>Results</span>${[['10','10'],['20','20'],['50','50'],['none','No cap']].map(([k,l])=>`<button type="button" class="chip" data-scap="${k}" aria-pressed="${SRC.cap===k}">${l}</button>`).join('')}</div>
-  ${SRC.recent?.length&&!SRC.id?`<div class="srec">${SRC.recent.slice(0,6).map(r=>`<button class="chip" data-srec="${esc(r.words)}">${esc(r.words.length>40?r.words.slice(0,40)+'…':r.words)}</button>`).join('')}</div>`:''}
+  ${toolsHtml()}
+  ${SRC.recent?.length&&!SRC.id?`<div class="srec">${SRC.recent.slice(0,6).map(r=>`<button class="chip" data-srec="${esc(r.words)}" title="${esc(r.words)}">${esc(r.words)}</button>`).join('')}</div>`:''}
   ${planChips(SRC.plan)}
-  ${busyTxt?`<div class="sbusy"><span class="sspin"></span><span>${busyTxt}</span>${SRC.pulling&&!SRC.stopping&&SRC.stage!=='reading'?`<button class="link sm sstop" data-sstop>Stop</button>`:''}</div>`:''}
-  ${SRC.note?`<div class="note">${esc(SRC.note)}</div>`:''}${SRC.failed?.length?`<div class="note">${esc(SRC.failed.join(' and '))} did not answer this time. Showing saved jobs.</div>`:''}`;
-  if(SRC.id){
-    if(all.length)h+=`<div class="tabsline">${SNAMES.map(n=>`<button class="${n===SRC.srcF?'on':''}" data-ssrc="${n}">${n}<span class="n">${n==='All'?all.filter(r=>!r.close).length:all.filter(r=>!r.close&&(r.srcName===n||(r.also||[]).some(a=>a.name===n))).length}</span></button>`).join('')}</div>`;
-    h+=`<div class="lblrow slbl"><div class="lbl">${filt.length?`${filt.length} jobs, best fit first`:''}</div>${SRC.words?`<button class="link sm" data-ssave>Save search</button>`:''}</div>`;
-    if(!filt.length&&!SRC.busy)h+=`<div class="empty">${SRC.pulling?'Jobs will show here as soon as they arrive.':near.length?'No exact fits yet.':'No jobs fit yet. Try fewer words.'}</div>`;
+  ${busyTxt?`<div class="sbusy"><span class="sspin"></span><span>${busyTxt}</span></div>`:''}${SRC.pulling?progHtml():''}
+  ${SRC.note?`<div class="note">${esc(SRC.note)}</div>`:''}${SRC.failed?.length&&!SRC.pulling?`<div class="note">${esc(SRC.failed.join(' and '))} did not answer this time.</div>`:''}`;
+  if(SRC.id&&!SRC.pulling){
+    if(all.length)h+=`<div class="tabsline">${SNAMES.map(n=>`<button class="${n===SRC.srcF?'on':''}" data-ssrc="${n}">${n}<span class="n">${n==='All'?base.length:base.filter(r=>r.srcName===n||(r.also||[]).some(a=>a.name===n)).length}</span></button>`).join('')}</div>`;
+    h+=`<div class="lblrow slbl"><div class="lbl">${filt.length?`${filt.length} job${filt.length>1?'s':''}`:''}${anyF()&&filt.length<all.filter(r=>!r.close).length?` <span class="sfn">of ${all.filter(r=>!r.close).length}, filtered</span>`:''}</div><div class="sright">${SRC.words?`<button class="link sm" data-ssave>Save search</button>`:''}</div></div>`;
+    if(!filt.length&&!SRC.busy)h+=`<div class="empty">${SRC.pulling?'Jobs will show here as soon as they arrive.':near.length?'No exact fits yet.':anyF()?'No jobs match these filters.':'No jobs fit yet. Try fewer words.'}</div>`;
     const vis=view==='alerts'&&!document.hidden;let k=0;list.forEach(r=>{if(!SRC.seen.has(r.id))SRC.seen.set(r.id,vis?Date.now()+Math.min(k++,10)*45:0)});
     h+=`<div class="list">${list.map(srow).join('')}</div>`;
     if(filt.length>SRC.shown)h+=`<button class="pbtn smore" data-smore>Show more</button>`;
@@ -144,7 +232,11 @@ function renderSearch(){
   h+=SRC.ask?`<div class="sask"><span>Did you apply to <b>${esc(SRC.ask.co)}</b>?</span><button class="pbtn sm pri" data-sayes="${SRC.ask.id}">Yes</button><button class="pbtn sm" data-sno="${SRC.ask.id}">No</button></div>`:'';
   // Keep what the user is typing (and the cursor) when the page redraws.
   const old=document.activeElement?.id==='sIn'?document.activeElement:null,sel=old?[old.selectionStart,old.selectionEnd]:null;
+  // Rows that move slide from their old place to the new one (FLIP), only while the user is looking.
+  const before=new Map();if(view==='alerts'&&!document.hidden)document.querySelectorAll('#page .sres').forEach(el=>before.set(el.dataset.sid,el.getBoundingClientRect().top));
   $('#page').innerHTML=h;
+  if(before.size&&!matchMedia('(prefers-reduced-motion: reduce)').matches)document.querySelectorAll('#page .sres').forEach(el=>{const y=before.get(el.dataset.sid);if(y==null)return;const dy=y-el.getBoundingClientRect().top;
+    if(Math.abs(dy)>2)el.animate([{transform:`translateY(${dy}px)`},{transform:'none'}],{duration:450,easing:'cubic-bezier(.2,.8,.2,1)'})});
   const ta=$('#sIn');if(ta){const grow=()=>{ta.style.height='auto';ta.style.height=ta.scrollHeight+'px'};grow();
     ta.oninput=()=>{SRC.draft=ta.value;grow()};
     ta.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();runSearch(ta.value)}};
@@ -153,19 +245,21 @@ function renderSearch(){
 }
 async function runSearch(words){
   words=String(words||'').trim();if(words.length<2){toast('Type what job you are looking for.');return}
-  SRC.words=words;SRC.draft=null;SRC.busy=true;SRC.res=[];SRC.id=null;SRC.plan=null;SRC.note='';SRC.failed=[];SRC.shown=15;SRC.pulling=false;SRC.stopping=false;SRC.srcF='All';SRC.sites=[];SRC.seen=new Map();SRC.near=false;renderSearch();
-  try{const d=await api('/api/search',{op:'search',words,window:SRC.win,cap:SRC.cap});SRC.id=d.id;SRC.plan=d.plan;SRC.res=d.results||[];SRC.pulling=d.pulling;SRC.note=d.note||'';SRC.recent=null;
+  SRC.words=words;SRC.draft=null;SRC.busy=true;SRC.res=[];SRC.t0=Date.now();SRC.done=[];SRC.readT=0;SRC.id=null;SRC.plan=null;SRC.note='';SRC.failed=[];SRC.shown=15;SRC.pulling=false;SRC.stopping=false;SRC.srcF='All';SRC.sites=[];SRC.seen=new Map();SRC.near=false;renderSearch();
+  try{const d=await api('/api/search',{op:'search',words,window:SRC.win,cap:SRC.cap,f:{fy:SRC.fy,fc:SRC.fc,fr:SRC.fr,fh:SRC.fh}});SRC.id=d.id;SRC.plan=d.plan;SRC.res=d.results||[];SRC.pulling=d.pulling;SRC.note=d.note||'';SRC.recent=null;
     if(SRC.pulling)pollSearch(d.id)}
   catch(x){toast(x.message||'Search did not work.')}
   SRC.busy=false;if(view==='alerts')renderSearch();
 }
+// Always best fit first (Gilad). When the order changes, rows slide to their new place (renderSearch), so nothing jumps.
+function takeResults(list){if(list)SRC.res=list}
 async function pollSearch(id){
   const t0=Date.now();
   while(SRC.id===id&&SRC.pulling&&Date.now()-t0<8*60e3){
     await new Promise(r=>setTimeout(r,SRC.stage==='reading'?1500:5000));
     if(SRC.id!==id)return;
-    try{const d=await api('/api/search',{op:'status',id});SRC.pulling=d.pulling;SRC.stage=d.stage||'';SRC.left=d.left||0;SRC.sites=d.sites||[];SRC.failed=d.failed||[];
-      const before=SRC.res.length;SRC.res=d.results||SRC.res;
+    try{const d=await api('/api/search',{op:'status',id});SRC.pulling=d.pulling;SRC.stage=d.stage||'';SRC.left=d.left||0;SRC.sites=d.sites||[];SRC.done=d.done||[];SRC.failed=d.failed||[];if(SRC.stage==='reading'&&!SRC.readT)SRC.readT=Date.now();
+      const before=SRC.res.length;takeResults(d.results);
       // Not looking at the page: these jobs just show, no animation later.
       if(view!=='alerts'||document.hidden)SRC.res.forEach(r=>{if(!SRC.seen.has(r.id))SRC.seen.set(r.id,0)});if(!d.pulling&&SRC.res.length>before&&view!=='alerts')toast(`${SRC.res.length} jobs found for "${SRC.words}"`)}
     catch{SRC.stage=''}
@@ -183,6 +277,8 @@ let pendApply=null;
 function askApplied(){if(!pendApply||document.hidden)return;const p=pendApply;if(Date.now()-p.at<6000)return;pendApply=null;
   const r=SRC.res.find(x=>x.id===p.id);if(!r||r.applied)return;SRC.ask={id:r.id,co:r.co};if(view==='alerts')renderSearch();else toast(`Did you apply to ${r.co}? Open Search to say.`)}
 document.addEventListener('visibilitychange',askApplied);window.addEventListener('focus',askApplied);
+$('#page').addEventListener('change',e=>{if(view!=='alerts'||!REAL)return;const d=e.target.dataset||{};
+  const k=['sfc','swin2','scap2','ssort2'].find(k=>k in d);if(k)setDD(k,e.target.value)});
 $('#page').addEventListener('submit',e=>{if(e.target.id==='sForm'){e.preventDefault();runSearch($('#sIn').value)}});
 $('#page').addEventListener('click',e=>{
   if(view!=='alerts'||!REAL)return;
@@ -195,9 +291,17 @@ $('#page').addEventListener('click',e=>{
   if(t('[data-snear]')){SRC.near=!SRC.near;renderSearch();return}
   if(t('[data-smore]')){SRC.shown+=15;renderSearch();return}
   if(t('[data-sstop]')){SRC.stopping=true;renderSearch();const id=SRC.id;
-    api('/api/search',{op:'stop',id}).then(d=>{if(SRC.id!==id)return;SRC.res=d.results||SRC.res;SRC.pulling=d.pulling;SRC.stage=d.stage||'';SRC.left=d.left||0;if(!d.pulling)SRC.stopping=false;if(view==='alerts')renderSearch()}).catch(x=>{SRC.stopping=false;toast(x.message||'Could not stop.')});return}
+    api('/api/search',{op:'stop',id}).then(d=>{if(SRC.id!==id)return;takeResults(d.results);SRC.pulling=d.pulling;SRC.stage=d.stage||'';SRC.left=d.left||0;if(!d.pulling)SRC.stopping=false;if(view==='alerts')renderSearch()}).catch(x=>{SRC.stopping=false;toast(x.message||'Could not stop.')});return}
   if(x=t('[data-scap]')){SRC.cap=x.dataset.scap;try{localStorage.setItem('jobimp-scap',SRC.cap)}catch{};renderSearch();return}
   if(x=t('[data-swin]')){SRC.win=x.dataset.swin;try{localStorage.setItem('jobimp-swin',SRC.win)}catch{};renderSearch();return}
+  if(x=t('[data-dd]')){const w=x.parentElement,o=!w.classList.contains('open');closeDD();if(o){w.classList.add('open');x.setAttribute('aria-expanded','true')}return}
+  if(x=t('[data-ddv]')){setDD(x.dataset.ddv,x.dataset.v);return}
+  if(t('[data-sfopen]')){SRC.fopen=!SRC.fopen;renderSearch();return}
+  if(x=t('[data-sset]')){const [k,v]=x.dataset.sset.split(':');SRC[k]=v;SRC.shown=15;renderSearch();return}
+  if(x=t('[data-sx]')){const k=x.dataset.sx;SRC[k]=k==='fy'||k==='fc'?'':false;SRC.shown=15;renderSearch();return}
+  if(x=t('[data-ssort]')){SRC.sort=x.dataset.ssort;try{localStorage.setItem('jobimp-ssort',SRC.sort)}catch{};renderSearch();return}
+  if(x=t('[data-stg]')){SRC[x.dataset.stg]=!SRC[x.dataset.stg];SRC.shown=15;renderSearch();return}
+  if(t('[data-sclr]')){SRC.fy='';SRC.fc='';SRC.fr=SRC.fh=SRC.fa=false;SRC.shown=15;renderSearch();return}
   if(x=t('[data-ssrc]')){SRC.srcF=x.dataset.ssrc;SRC.shown=15;renderSearch();return}
   if(x=t('[data-srec]')){runSearch(x.dataset.srec);return}
   if(x=t('[data-srun]')){runSearch(x.dataset.srun);return}
@@ -227,7 +331,7 @@ function addJobForm(){
     <label>Job link (optional)<input id="ajLink" type="url" placeholder="https://"></label>
     <label>Email to watch (optional)<input id="ajMail" type="email" placeholder="recruiter@company.com or company.com"><span class="hint">Emails from or to this address are added to this job.</span></label>
     <div><div class="flab">Status</div>${chips('ajSt',ST.map(s=>[s,SL[s]]),st)}</div>
-    <div id="ajSpBox" hidden><div class="flab">Current step</div>${chips('ajSp',BSTEPS.map(s=>[s,STEPL[s]]),sp)}</div>
+    <div id="ajSpBox" hidden><div class="flab">Current step</div>${chips('ajSp',boardCols(actJobs()).map(s=>[s,stepName(s)]),sp)}</div>
     <button class="pbtn pri" id="ajGo">Add job</button></div>`);
   const pick=(id,fn)=>$('#'+id).onclick=e=>{const c=e.target.closest('.chip');if(!c)return;$('#'+id).querySelectorAll('.chip').forEach(x=>x.setAttribute('aria-pressed',x===c));fn(c.dataset.v)};
   pick('ajSt',v=>{st=v;$('#ajSpBox').hidden=v!=='interview'});pick('ajSp',v=>sp=v);
@@ -236,10 +340,10 @@ function addJobForm(){
     const co=$('#ajCo').value.trim(),role=$('#ajRole').value.trim(),link=$('#ajLink').value.trim(),contact=$('#ajMail').value.trim();
     if(!co){toast('Company is needed');return}
     if(link&&!/^https?:\/\/\S+$/i.test(link)){toast('The link should start with https://');return}
-    if(!REAL){const j=addJob({co,role:role||'Role not named',loc:'',src:'Manual'},'Added by you');j.status=st;if(st==='interview'){j.tl.unshift([dlab(TODAY),STEPL[sp],{s:'you',id:'',t:sp}])}
+    if(!REAL){const j=addJob({co,role:role||'Role not named',loc:'',src:'Manual'},'Added by you');j.status=st;if(st==='interview'){j.tl.unshift([dlab(TODAY),stepName(sp),{s:'you',id:'',t:sp}])}
       closeModal();jobTab=st;render();toast(`${co} added`);return}
     try{$('#ajGo').disabled=true;
-      const r=await api('/api/jobs',{op:'add',co,role,link,contact,status:st,step:st==='interview'?sp:null,stepText:STEPL[sp],day:localIso(TODAY)});
+      const r=await api('/api/jobs',{op:'add',co,role,link,contact,status:st,step:st==='interview'?sp:null,stepText:stepName(sp),day:localIso(TODAY)});
       closeModal();await pull(true);jobTab=st;const j=jobs.find(x=>x.id===r.id);if(j)openJob(j.id);else render();toast(`${co} added`)}
     catch(x){$('#ajGo').disabled=false;toast(x.message||'Could not add the job.')}};
 }
@@ -250,19 +354,26 @@ const IC_BOARD='<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4
 let boardBy='status',stepFilter=null;
 const IC_PLUS='<path d="M12 5v14M5 12h14"/>';
 function renderJobs(){
-  let h=`<div class="ph"><h1>My jobs</h1><button class="addj" data-addjob>${I(IC_PLUS)}Add job</button><div class="seg"><button class="${jobsMode==='list'?'on':''}" data-mode="list">${I(IC_LIST)}List</button><button class="${jobsMode==='board'?'on':''}" data-mode="board">${I(IC_BOARD)}Board</button></div></div>`;
+  // Controls on the right: "Show as" List | Board (☆ = your default), and on the board "Group by" Status | Step.
+  const def=jobsDefault(),star=m=>`<button class="vstar${def===m?' on':''}" data-vdef="${m}" title="${def===m?'Your default view':'Make '+(m==='list'?'List':'Board')+' my default view'}" aria-label="${def===m?'Your default view':'Make this my default view'}">${def===m?'★':'☆'}</button>`;
+  let h=`<div class="ph jph"><h1>My jobs</h1><button class="addj" data-addjob>${I(IC_PLUS)}Add job</button></div>
+  <div class="vctl"><div class="vrow"><span class="vlab">Show as</span><div class="seg sm"><button class="${jobsMode==='list'?'on':''}" data-mode="list">${I(IC_LIST)}List</button><button class="${jobsMode==='board'?'on':''}" data-mode="board">${I(IC_BOARD)}Board</button></div>${star(jobsMode)}</div>
+  ${jobsMode==='board'?`<div class="vrow"><span class="vlab">Group by</span><div class="seg sm">${[['status','Status'],['step','Step']].map(([k,l])=>`<button class="${boardBy===k?'on':''}" data-bby="${k}">${l}</button>`).join('')}</div><span class="vstar sp"></span></div>`:''}
+  ${jobsMode==='board'&&boardBy==='step'?`<div class="vrow"><button class="addcol top" data-cadd>${I(IC_PLUS)}Add column</button><span class="vstar sp"></span></div>`:''}</div>`;
   if(jobsMode==='board'){
-    h+=`<div class="seg sm bby">${[['status','By status'],['step','By step']].map(([k,l])=>`<button class="${boardBy===k?'on':''}" data-bby="${k}">${l}</button>`).join('')}</div>`;
     if(boardBy==='step'){
       const act=jobs.filter(j=>j.status==='interview'||j.status==='offer');
-      h+=`<div class="cols">${BSTEPS.map(s=>{const js=act.filter(j=>(curStep(j)||'hr')===s);return`<div class="col" data-drop="step:${s}"><h4>${STEPL[s]}<span class="c">${js.length}</span></h4>
+      // Columns: drag a title to reorder, ✕ removes an empty one, + Column adds one. "i" = a step only some jobs have.
+      const cols=boardCols(act);
+      h+=`<div class="cols" style="grid-template-columns:repeat(${cols.length},minmax(160px,1fr))">${cols.map(s=>{const js=act.filter(j=>(curStep(j)||'hr')===s),only=!DEFCOLS.includes(s)&&js.length?'Only at '+[...new Set(js.map(j=>j.co))].join(', '):'';
+       return`<div class="col" data-drop="step:${esc(s)}"><h4 class="ch" data-cdrag="${esc(s)}" title="Drag to move this column"><span class="cn">${esc(stepName(s))}</span>${only?`<button class="ci" data-ci="${esc(only)}" title="${esc(only)}" aria-label="${esc(only)}">i</button>`:''}<span class="c">${js.length}</span><button class="cx" data-cdel="${esc(s)}" title="Remove column" aria-label="Remove ${esc(stepName(s))} column">✕</button></h4>
        ${js.map(j=>{const g=jobSteps(j),c=curIdx(g);return`<button class="kc" data-open="${j.id}" data-drag="${j.id}"><div class="co">${esc(j.co)}</div><div class="rl">${esc(j.role)}</div>
        <div class="ft"><span class="acc">${esc(j.next?j.next.split(',')[0]:c>=0?g[c].name+' · '+g[c].date.split(' – ').pop():'')}</span></div></button>`}).join('')||'<div class="kempty">None yet</div>'}</div>`}).join('')}</div>
-       <div class="note" style="margin-top:14px">Jobs in process, by the step they are at. Drag a card to fix its step. The Agent moves cards when new emails or invites come in.</div>`;
+       <div class="note" style="margin-top:14px">Jobs in process, by the step they are at. Drag a card to fix its step, or a column title to move the column. The Agent moves cards when new emails or invites come in.</div>`;
     }else{
     h+=`<div class="cols">${ST.map(s=>{const js=jobs.filter(j=>j.status===s);return`<div class="col" data-drop="${s}"><h4>${s==='saved'?`<span class="bm" title="Saved">${I(IC_BOOKMARK)}</span>`:`<span class="st ${s}">${SL[s]}</span>`}<span class="c">${js.length}</span></h4>
      ${js.map(j=>`<button class="kc" data-open="${j.id}" data-drag="${j.id}"><div class="co">${esc(j.co)}</div><div class="rl">${esc(j.role)}</div>
-     <div class="ft"><span>${j.next?j.next.split(',')[0]:s==='interview'&&curStep(j)?STEPL[curStep(j)]:j.days!=null&&s!=='closed'?j.days+'d since applied':s==='saved'?'Not applied':closedWhy(j)}</span></div>${delBtn(j)}</button>`).join('')||'<div class="kempty">Empty</div>'}</div>`}).join('')}</div>
+     <div class="ft"><span>${j.next?j.next.split(',')[0]:s==='interview'&&curStep(j)?esc(stepName(curStep(j))):j.days!=null&&s!=='closed'?j.days+'d since applied':s==='saved'?'Not applied':closedWhy(j)}</span></div>${delBtn(j)}</button>`).join('')||'<div class="kempty">Empty</div>'}</div>`}).join('')}</div>
      <div class="note" style="margin-top:14px">Click a card to open it. Its agent opens on the right.</div>`;}
   }else{
     let js=jobs.filter(j=>j.status===jobTab);
@@ -270,7 +381,7 @@ function renderJobs(){
     if(jobTab==='interview'){
       const cnt={};js.forEach(j=>{const c=curStep(j)||'hr';cnt[c]=(cnt[c]||0)+1});
       if(stepFilter&&!cnt[stepFilter])stepFilter=null;
-      h+=`<div class="lbl">Where they are now</div><div class="scount">${BSTEPS.map(s=>`<button class="${cnt[s]?'':'zero'}${stepFilter===s?' on':''}" data-sf="${s}"${cnt[s]?'':' disabled'}><b>${cnt[s]||0}</b><span>${STEPL[s]}</span></button>`).join('')}</div>`;
+      h+=`<div class="lbl">Where they are now</div><div class="scount">${boardCols(js).map(s=>`<button class="${cnt[s]?'':'zero'}${stepFilter===s?' on':''}" data-sf="${esc(s)}"${cnt[s]?'':' disabled'}><b>${cnt[s]||0}</b><span>${esc(stepName(s))}</span></button>`).join('')}</div>`;
       if(stepFilter)js=js.filter(j=>(curStep(j)||'hr')===stepFilter);
     }
     h+=`${js.length?`<div class="list" style="margin-top:4px">${js.map(j=>`<button class="row" data-open="${j.id}" data-drag="${j.id}">${av(j.co)}<div class="txt"><div class="t1">${esc(j.co)}</div><div class="t2">${esc(j.role)}${j.loc?' · '+esc(j.loc):''}</div>${j.next?`<div class="next">${j.next}</div>`:''}</div>
@@ -282,15 +393,77 @@ function renderJobs(){
 $('#page').addEventListener('click',e=>{
   if(view!=='jobs')return;
   const m=e.target.closest('[data-mode]');if(m){jobsMode=m.dataset.mode;render(true);return}
+  const vd=e.target.closest('[data-vdef]');if(vd){store.set('jobimp-jobs-view',vd.dataset.vdef);toast(`${vd.dataset.vdef==='list'?'List':'Board'} is now your default view`);renderJobs();return}
   if(e.target.closest('[data-addjob]')){addJobForm();return}
   const bb=e.target.closest('[data-bby]');if(bb){boardBy=bb.dataset.bby;renderJobs();return}
+  if(e.target.closest('[data-cadd]')){addColForm();return}
+  const cx=e.target.closest('[data-cdel]');if(cx){removeCol(cx.dataset.cdel);return}
+  const ci=e.target.closest('[data-ci]');if(ci){toast(ci.dataset.ci);return}
   const sf=e.target.closest('[data-sf]');if(sf){stepFilter=stepFilter===sf.dataset.sf?null:sf.dataset.sf;renderJobs();return}
   const s=e.target.closest('[data-s]');if(s){jobTab=s.dataset.s;stepFilter=null;renderJobs()}
 });
 
 /* hiring steps: each timeline entry belongs to one stage. The Agent sets it; older entries are guessed from their text. */
-const STEPS=['applied','hr','test','present','manager','references','offer'],BSTEPS=['hr','test','present','manager','references','offer'];
-const STEPL={applied:'Applied',hr:'HR call',test:'Test',present:'Presentation',manager:'Manager',references:'References',offer:'Offer'};
+// A step is a usual one (below) or a custom name some jobs have (LeetCode, Group dynamics, CEO interview...).
+const STEPS=['applied','hr','test','present','manager','final','references','offer'],DEFCOLS=['hr','manager','test','present','final','references','offer'];
+const STEPL={applied:'Applied',hr:'HR call',test:'Test',present:'Presentation',manager:'Manager',final:'Final HR',references:'References',offer:'Offer'};
+const stepName=s=>STEPL[s]||s;
+const STEP_RE=/^[\p{L}\p{N}][\p{L}\p{N} &/+.'-]{0,29}$/u;
+// Custom step names in use: in any job's timeline or a column you added.
+function customSteps(){const o=new Set(colCfg().added||[]);jobs.forEach(j=>(j.tl0||j.tl||[]).forEach(t=>{const v=t[2]?.t;if(v&&v!=='-'&&v!=='?'&&!STEPL[v])o.add(v)}));return [...o]}
+// A typed name: a usual step, a custom one you already have (any case), or a new one.
+function stepKey(v){v=String(v||'').trim().replace(/\s+/g,' ').slice(0,30);if(!v)return null;const l=v.toLowerCase();
+  const k=STEPS.find(x=>x===l||STEPL[x].toLowerCase()===l);if(k)return k;
+  const c=customSteps().find(x=>x.toLowerCase()===l);if(c)return c;
+  v=v.charAt(0).toUpperCase()+v.slice(1);return STEP_RE.test(v)?v:null}
+// Board columns "by step": yours (order, removed, added) or the usual order. A custom step shows up while a job in process is at it.
+const colCfg=()=>{if(REAL)return SETTINGS.cols||{};try{return JSON.parse(store.get('jobimp-cols')||'{}')}catch{return {}}};
+function colBase(){const c=colCfg(),b=(c.order?.length?c.order:DEFCOLS).slice();[...DEFCOLS,...(c.added||[])].forEach(s=>{if(!b.includes(s))b.push(s)});return b}
+function boardCols(act){
+  const c=colCfg(),hid=new Set(c.hidden||[]),add=new Set(c.added||[]),used=new Set(act.map(j=>curStep(j)||'hr'));
+  const cols=colBase().filter(s=>used.has(s)||(!hid.has(s)&&(DEFCOLS.includes(s)||add.has(s))));
+  for(const j of act){const s=curStep(j)||'hr';if(cols.includes(s))continue;
+    // Put it after the column of the step this job had before it, else before Final HR / References / Offer.
+    const g=jobSteps(j).filter(x=>x.s!=='applied').map(x=>x.s);let at=-1;
+    for(let k=g.lastIndexOf(s)-1;k>=0&&at<0;k--){const p=cols.indexOf(g[k]);if(p>=0)at=p+1}
+    if(at<0){const f=['final','references','offer'].map(x=>cols.indexOf(x)).filter(p=>p>=0);at=f.length?Math.min(...f):cols.length}
+    cols.splice(at,0,s)}
+  return cols;
+}
+async function saveCols(c,msg){
+  if(REAL){SETTINGS.cols=c;renderJobs();try{const r=await api('/api/jobs',{op:'cols',cols:c});SETTINGS.cols=r.cols;if(msg)toast(msg)}catch(x){toast(x.message||'Could not save.')}}
+  else{store.set('jobimp-cols',JSON.stringify(c));renderJobs();if(msg)toast(msg)}
+}
+// The order you see now first, then the rest (kept for when a column shows up again).
+const colOrder=shown=>[...shown,...colBase().filter(s=>!shown.includes(s))];
+const actJobs=()=>jobs.filter(j=>j.status==='interview'||j.status==='offer');
+function removeCol(s){
+  const n=actJobs().filter(j=>(curStep(j)||'hr')===s).length;
+  if(n){toast(`Move the ${n>1?n+' jobs':'job'} out of ${stepName(s)} first`);return}
+  const c=colCfg(),shown=boardCols(actJobs()).filter(x=>x!==s);
+  saveCols({order:colOrder(shown),hidden:[...new Set([...(c.hidden||[]),s])],added:(c.added||[]).filter(x=>x!==s)},`${stepName(s)} removed`);
+}
+function addColForm(){
+  const shown=boardCols(actJobs()),sug=[...DEFCOLS,...customSteps()].filter(s=>!shown.includes(s));
+  openModal('Add a column',`<div class="edf"><label>Step name<input id="acN" maxlength="30" placeholder="e.g. LeetCode, Group dynamics, CEO interview"></label>
+    ${sug.length?`<div><div class="flab">Or pick one</div><div class="chips" id="acS">${sug.map(s=>`<button type="button" class="chip" data-v="${esc(s)}">${esc(stepName(s))}</button>`).join('')}</div></div>`:''}
+    <button class="pbtn pri" id="acGo">Add column</button></div>`);
+  setTimeout(()=>$('#acN')?.focus(),60);
+  const go=v=>{const s=stepKey(v);if(!s){toast('Use letters and numbers, up to 30');return}
+    const c=colCfg(),now=boardCols(actJobs());if(!now.includes(s))now.push(s);
+    closeModal();saveCols({order:colOrder(now),hidden:(c.hidden||[]).filter(x=>x!==s),added:DEFCOLS.includes(s)?(c.added||[]):[...new Set([...(c.added||[]),s])]},`${stepName(s)} added`)};
+  $('#acS')&&($('#acS').onclick=e=>{const b=e.target.closest('.chip');if(b)go(b.dataset.v)});
+  $('#acGo').onclick=()=>go($('#acN').value);$('#acN').onkeydown=e=>{if(e.key==='Enter')go($('#acN').value)};
+}
+function moveCol(s,to,after){
+  const shown=boardCols(actJobs()).filter(x=>x!==s);let i=shown.indexOf(to);if(i<0)return;if(after)i++;shown.splice(i,0,s);
+  const c=colCfg();saveCols({order:colOrder(shown),hidden:c.hidden||[],added:c.added||[]});
+}
+// Step picker for the forms: usual steps, your custom ones, or a new name.
+function stepSelect(id,s,extra){const list=[...STEPS,...customSteps()];if(s&&s!=='?'&&!list.includes(s))list.push(s);
+  return `<select id="${id}" onchange="this.parentNode.nextElementSibling.hidden=this.value!=='+'">${list.map(x=>`<option value="${esc(x)}"${x===s||(s==='?'&&x==='manager')?' selected':''}>${esc(stepName(x))}</option>`).join('')}${extra||''}<option value="+">New step…</option></select>`}
+const newStepBox=id=>`<label hidden>New step name<input id="${id}" maxlength="30" placeholder="e.g. LeetCode, Group dynamics"></label>`;
+function readPick(sel,inp){const v=$('#'+sel).value;if(v!=='+')return v;return stepKey($('#'+inp).value)}
 const APP_LINE=/^(Moved to |Closed|Saved for later|Added |Role changed|Company changed)/;
 function guessStep(x){x=String(x);
   if(APP_LINE.test(x)||/cancel|reschedul|remind|moved|confirm|shared|follow|thank|declin|withdr|replied|answer|asked|reject|unfortunately|no news|\bnot\b/i.test(x))return null;
@@ -308,7 +481,7 @@ const dlab=d=>d.toLocaleDateString('en-US',{month:'short',day:'numeric'});
 // Group the timeline into steps, oldest first. Repeats in a row join one step ("Manager ×3"); small updates ride along with the step before them.
 function jobSteps(j){
   // Same day: earlier stages first (an HR call before the manager interview), small updates after the step.
-  const rk=s=>s==null?99:s==='?'?2.5:STEPS.indexOf(s);
+  const rk=s=>s==null?99:s==='?'?2.5:STEPS.includes(s)?STEPS.indexOf(s):4.5;
   const ev=j.tl.map((t,k)=>({t,k,d:t[2]?.d?new Date(t[2].d+'T00:00:00'):tlDate(t[0]),s:stepOf(t)})).filter(e=>e.d).sort((a,b)=>a.d-b.d||rk(a.s)-rk(b.s)||b.k-a.k);
   const g=[];let cur=null;const pre=[];
   for(const e of ev){
@@ -319,51 +492,52 @@ function jobSteps(j){
     else{cur={s,start:e.d,end:e.d,items:[e],days:new Set(n?[+e.d]:[])};g.push(cur)}
   }
   if(g.length)g[0].items.unshift(...pre);
-  g.forEach(x=>{x.name=STEPL[x.s];x.fut=x.start>TODAY;
+  g.forEach(x=>{x.name=stepName(x.s);x.fut=x.start>TODAY;
     x.date=+x.start===+x.end?dlab(x.start):dlab(x.start)+' – '+dlab(x.end)});
   return g;
 }
 const curIdx=g=>{let c=-1;g.forEach((x,i)=>{if(!x.fut)c=i});return c<0&&g.length?0:c};
-function curStep(j){if(j.status==='offer')return 'offer';const g=jobSteps(j),c=curIdx(g);return c>=0?g[c].s:null}
+// The step a job is at: its latest step, done or scheduled (an HR call booked for next week counts now). Applied alone is no step yet.
+function curStep(j){if(j.status==='offer')return 'offer';const g=jobSteps(j).filter(x=>x.s!=='applied');return g.length?g[g.length-1].s:null}
 function miniSteps(j){
   const g=jobSteps(j).filter(x=>x.s!=='applied'),c=curIdx(g);if(!g.length)return '';
   const show=g.slice(-5),off=g.length-show.length;
-  return `<span class="mini"><span class="mdots">${show.map((x,i)=>`${i?'<i></i>':''}<b class="${i+off===c?'cur':x.fut?'fut':''}" title="${esc(x.name+' · '+x.date)}"></b>`).join('')}</span><span class="mlab">${esc(c>=0?g[c].name:'')}</span></span>`;
+  return `<span class="mini"><span class="mdots">${show.map((x,i)=>`${i?'<i></i>':''}<b class="${i+off===c?'cur':x.fut?'fut':''}" title="${esc(x.name+' · '+x.date)}"></b>`).join('')}</span><span class="mlab">${esc(g[g.length-1].name)}</span></span>`;
 }
 // Steps you add, change or remove by hand.
 function stepForm(t,del){
   const d=t?tlDate(t[0])||TODAY:TODAY,s=t?stepOf(t):'hr';
-  return `<div class="edf"><label>Step<select id="spT">${STEPS.map(x=>`<option value="${x}"${x===s||(s==='?'&&x==='manager')?' selected':''}>${STEPL[x]}</option>`).join('')}<option value="-"${t&&!s?' selected':''}>Not a step (just an update)</option></select></label>
+  return `<div class="edf"><label>Step${stepSelect('spT',s,`<option value="-"${t&&!s?' selected':''}>Not a step (just an update)</option>`)}</label>${newStepBox('spN')}
     <label>Date<input id="spD" type="date" value="${localIso(d)}"></label>
     <label>Note<input id="spX" maxlength="60" value="${t?esc(t[1].replace(/\s*\((done|today|coming up)\)$/,'')):''}" placeholder="e.g. Call with the team lead"></label>
     <button class="pbtn pri" id="spSave">Save</button>${del?`<button class="link danger" id="spDel">Remove this step</button>`:''}</div>`;
 }
 function readStep(old){
-  const t=$('#spT').value,ds=$('#spD').value;const d=ds?new Date(ds+'T00:00:00'):TODAY;
-  const x=$('#spX').value.trim()||(t==='-'?'Update':STEPL[t]);
+  const t=readPick('spT','spN'),ds=$('#spD').value;const d=ds?new Date(ds+'T00:00:00'):TODAY;if(!t){toast('Name the new step');return null}
+  const x=$('#spX').value.trim()||(t==='-'?'Update':stepName(t));
   const m={...(old?.[2]||{s:'you',id:''}),t};if(m.s!=='you')m.u=1;delete m.d;return [dlab(d),x,m];
 }
 function sortTl(j){j.tl0.sort((a,b)=>(tlDate(b[0])||0)-(tlDate(a[0])||0))}
 function afterStepEdit(j,msg){refreshTime();saveJob(j);render();toast(msg)}
 function addStep(j){
   openModal('Add a step',stepForm(null,false));
-  $('#spSave').onclick=()=>{const e=readStep(null);j.tl0=j.tl0||j.tl;j.tl0.unshift(e);sortTl(j);if(!REAL)j.tl=j.tl0;
+  $('#spSave').onclick=()=>{const e=readStep(null);if(!e)return;j.tl0=j.tl0||j.tl;j.tl0.unshift(e);sortTl(j);if(!REAL)j.tl=j.tl0;
     if(e[2].t!=='-'&&j.status!=='closed'&&j.status!=='offer')j.status=e[2].t==='offer'?'offer':'interview';closeModal();afterStepEdit(j,'Step added')};
 }
 function editStep(j,k){
   const tl=j.tl0||j.tl,t=tl[k];if(!t)return;
   openModal('Edit step',stepForm(t,true));
-  $('#spSave').onclick=()=>{tl[k]=readStep(t);sortTl(j);if(!REAL)j.tl=tl;closeModal();afterStepEdit(j,'Saved')};
+  $('#spSave').onclick=()=>{const e=readStep(t);if(!e)return;tl[k]=e;sortTl(j);if(!REAL)j.tl=tl;closeModal();afterStepEdit(j,'Saved')};
   $('#spDel').onclick=()=>{tl.splice(k,1);if(!REAL)j.tl=tl;closeModal();afterStepEdit(j,'Step removed')};
 }
 // A whole step (a dot on the timeline): change its name or date, or remove it with everything under it.
 function editGroup(j,i){
   const x=jobSteps(j)[i];if(!x)return;const tl=j.tl0||j.tl;
-  openModal('Edit step',`<div class="edf"><label>Step<select id="sgT">${STEPS.map(v=>`<option value="${v}"${v===x.s?' selected':''}>${STEPL[v]}</option>`).join('')}</select></label>
+  openModal('Edit step',`<div class="edf"><label>Step${stepSelect('sgT',x.s)}</label>${newStepBox('sgN')}
     <label>Date<input id="sgD" type="date" value="${localIso(x.start)}"></label>
     <div class="hint">${x.items.length>1?`Changes all ${x.items.length} emails and invites in this step.`:'Changes the email or invite in this step.'}</div>
     <button class="pbtn pri" id="sgSave">Save</button><button class="link danger" id="sgDel">Remove this step</button></div>`);
-  $('#sgSave').onclick=()=>{const v=$('#sgT').value,d=$('#sgD').value,moved=d&&d!==localIso(x.start);
+  $('#sgSave').onclick=()=>{const v=readPick('sgT','sgN');if(!v){toast('Name the new step');return}const d=$('#sgD').value,moved=d&&d!==localIso(x.start);
     x.items.forEach(e=>{const t=tl[e.k];if(!t||!stepOf(t))return;const m=t[2]={...(t[2]||{s:'you',id:''}),t:v};if(m.s!=='you')m.u=1;if(moved){if(m.s==='you')t[0]=dlab(new Date(d+'T00:00:00'));else m.d=d}});
     if(moved)sortTl(j);if(!REAL)j.tl=tl;closeModal();afterStepEdit(j,'Saved')};
   $('#sgDel').onclick=()=>{const ks=new Set(x.items.map(e=>e.k));const keep=tl.filter((t,k)=>!ks.has(k));tl.length=0;tl.push(...keep);if(!REAL)j.tl=tl;stepSel={id:j.id,i:null};closeModal();afterStepEdit(j,'Step removed')};
@@ -381,10 +555,10 @@ function normalizeMoves(j){
 function setStep(j,s){
   const today=dlab(TODAY);j.tl0=j.tl0||j.tl;
   j.tl0=j.tl0.filter(t=>!(isMove(t)&&t[0]===today));
-  if(stepBefore(j.tl0,[today,'',{}])!==s)j.tl0.unshift([today,`Moved to ${STEPL[s]} by you`,{s:'you',id:'',t:s}]);
+  if(stepBefore(j.tl0,[today,'',{}])!==s)j.tl0.unshift([today,`Moved to ${stepName(s)} by you`,{s:'you',id:'',t:s}]);
   if(!REAL)j.tl=j.tl0;
   if(j.status!=='offer'||s==='offer')j.status=s==='offer'?'offer':'interview';
-  refreshTime();saveJob(j);render();toast(`${j.co} moved to ${STEPL[s]}`);
+  refreshTime();saveJob(j);render();toast(`${j.co} moved to ${stepName(s)}`);
 }
 
 /* why a job is closed: from its timeline */
@@ -460,10 +634,7 @@ function renderJob(){
   <div class="grid2" style="margin-top:26px">
     <div>${j.days!=null&&j.status!=='saved'?`<div class="count"><b>${j.days}</b>days since you applied</div><div style="margin-top:8px">${track(j,false)}${axis}</div>`:j.since?`<div class="count">In touch since ${esc(j.since)}. Apply date not in your email.</div>`:`<div class="count">Not applied yet. Apply early: replies drop after day 2.</div>`}
       ${j.link?`<a class="link jlink" href="${esc(j.link)}" target="_blank" rel="noopener">Job post ↗</a>`:''}
-      <button class="pbtn sm actt" data-act aria-expanded="${actOpen}">${actOpen?'Hide all activity':`Show all activity (${j.tl.length})`}</button>
-      <div class="coll${actOpen?' open':''}" id="actColl"><div>
-      <div class="tlh"><div class="lbl">All activity</div><div class="seg sm">${['Timeline','List'].map(m=>`<button class="${tlMode===m?'on':''}" data-tlm="${m}">${m}</button>`).join('')}</div></div>
-      ${tlMode==='List'?`<div class="list tl">${j.tl.map((t,k)=>`<div class="row${stepTap(t[1],t[2])?' tap':''}"${stepTap(t[1],t[2])?` data-step="${k}" role="button" tabindex="0"`:''}><span class="d">${t[0]}</span><span class="x">${esc(t[1])}${t[2]?.f?`<span class="clip">${I(IC_CLIP)}</span>`:''}</span></div>`).join('')}</div>`:visualTimeline(j)}</div></div></div>
+      ${activityBox(j)}</div>
     <div><button class="nudge" data-cmd="${esc(jobChips(j)[0])}"><span class="spark">${I(SPARK)}</span><div class="txt">${n}<div class="more">${esc(jobChips(j)[0])} →</div></div></button>
       <div class="lbl">Actions</div><div class="list">
       <button class="row" data-recfor="${esc(j.co)}"><span class="txt t1" style="font-weight:400">Record an interview</span><span class="chev">›</span></button>
@@ -481,7 +652,7 @@ $('#page').addEventListener('click',e=>{
   const eg=e.target.closest('[data-edgrp]');if(eg){editGroup(curJob,+eg.dataset.edgrp);return}
   if(e.target.closest('[data-addstep]')){addStep(curJob);return}
   const es=e.target.closest('[data-edstep]');if(es){editStep(curJob,+es.dataset.edstep);return}
-  if(e.target.closest('[data-act]')){actOpen=!actOpen;const b=e.target.closest('[data-act]');b.setAttribute('aria-expanded',actOpen);b.textContent=actOpen?'Hide all activity':`Show all activity (${curJob.tl.length})`;$('#actColl').classList.toggle('open',actOpen);return}
+  if(e.target.closest('[data-act]')){actOpen=!actOpen;renderJob();return}
   const tm=e.target.closest('[data-tlm]');if(tm){tlMode=tm.dataset.tlm;renderJob();return}
   const s=e.target.closest('[data-st]');if(s){setStatus(curJob,s.dataset.st);toast(`Moved to ${SL[s.dataset.st]}`);render();renderABar()}
 });
@@ -606,6 +777,78 @@ function intro(sc){
    :REAL?`I read your Gmail and calendar to track your jobs. Read only: I never send, edit or delete anything.`:`I watch your search all day. Ask anything, or tell me what to do. I always ask before I send anything.`);
 }
 function setScope(sc){scope=sc;const box=$('#threadBox');box.innerHTML='';box.appendChild(thread(sc));thread(sc).scrollTop=1e5;$('#composer').dataset.scope=sc;renderABar();renderSugg()}
+/* Email reading: off unless the user turns it on. When on, the text of job emails is saved so the Agent can answer about them. */
+let MAILR=null,mailFilling=false,mailOffered=false;
+const IC_MAIL='<svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M4 7l8 6 8-6"/></svg>';
+function mailSw(){if(!REAL||!GOOGLE.connected)return'';const on=MAILR===true;
+  return `<button class="mailsw${on?' on':''}" data-mailsw role="switch" aria-checked="${on}" aria-label="Email reading" data-tip="${on?'Email reading is on: the Agent can answer about what your job emails say. Click to turn off':'Email reading is off: the Agent sees only sender and subject. Click to turn on'}">${IC_MAIL}<span class="tgl sm${on?' on':''}"><i></i></span></button>`}
+const MAIL_OFFER=`**Want me to read your job emails?**
+Right now I only see who wrote and the subject. Turn this on and I can answer about what the emails say.
+
+For example, ask "What did Wix ask me to do?" and I'll tell you the task, the details and the due date.
+
+I only read emails linked to your jobs, never attachments. You can turn it off anytime with the switch next to Agent, and the saved text is deleted.`;
+function offerMail(sc,force){if(!REAL||!GOOGLE.connected||MAILR===true||(!force&&(MAILR!==null||mailOffered)))return;mailOffered=true;
+  say(sc,agentFmt(MAIL_OFFER),null,`<div class="acts"><button class="act pri" data-mailyes>Turn on</button><button class="act" data-mailno>Not now</button></div>`)}
+async function loadMail(){if(!REAL||!GOOGLE.connected)return;try{const d=await api('/api/agent',{op:'mailstate'});MAILR=d.on;renderABar();if(MAILR===true)fillMail();else if(MAILR===null)offerMail('main')}catch{}}
+// Only one open tab saves emails at a time (a lock in this browser), a few emails per call.
+async function fillMail(){if(mailFilling||MAILR!==true)return;
+  const lock=+store.get('jobimp-mailfill')||0;if(Date.now()-lock<60e3)return;mailFilling=true;
+  try{for(let i=0;i<300&&MAILR===true;i++){store.set('jobimp-mailfill',String(Date.now()));const d=await api('/api/agent',{op:'mailfill'});if(!d.left)break;await sleep(d.wait?30000:2000)}}catch{}
+  store.set('jobimp-mailfill','0');mailFilling=false}
+async function setMail(on,sc){
+  try{const d=await api('/api/agent',{op:'mailread',on});MAILR=d.on;renderABar();
+    const msg=on?'Email reading is on. Ask me about any job email, like "What did they ask me to send?"':'Email reading is off. I deleted the saved email text.';
+    (hist[sc]||(hist[sc]=[])).push({role:'assistant',content:msg});say(sc,agentFmt(msg));if(on)fillMail()}
+  catch{toast('Could not change that. Try again.')}}
+document.addEventListener('click',e=>{
+  if(e.target.closest('[data-mailsw]')){setMail(MAILR!==true,scope);return}
+  const y=e.target.closest('[data-mailyes],[data-mailno]');if(!y)return;y.parentElement.remove();
+  if(y.dataset.mailyes!==undefined)setMail(true,scope);
+  else api('/api/agent',{op:'mailread',on:false}).then(d=>{MAILR=d.on;renderABar();say(scope,agentFmt('OK. You can turn it on anytime with the switch next to Agent.'))}).catch(()=>{})});
+/* Reminders: set by you (Settings) or by the Agent when you ask. They go off on the dot while the app is open
+   (chat, a pop-up card and Today), or by email when it is closed. Delivering them uses no AI. */
+let REMS=[],remT=null,remKey='';const REM_SHOWN=new Set(),REM_WAIT=[];
+const IC_REM='<path d="M12 8v4l2.5 2.5"/><circle cx="12" cy="13" r="7.5"/><path d="M4.5 5.5l3-2.5M19.5 5.5l-3-2.5"/>';
+const remWhen=r=>new Date(r.at).toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+const remJob=r=>r.job&&jobs.some(j=>j.id===r.job)?`<a href="#" class="alink" data-alink="job:${r.job}">${esc(r.co||'the job')}</a>`:'';
+async function loadRems(alive){if(!REAL||!fon('reminders'))return;try{const d=await api('/api/reminders',{op:alive?'alive':'list'});setRems(d.reminders)}catch{}}
+function setRems(list){REMS=list||[];planRem();
+  REMS.filter(r=>r.status==='due'&&!r.seen&&!REM_SHOWN.has(r.id)).forEach(r=>remFire(r));
+  const k=JSON.stringify(REMS.map(r=>[r.id,r.at,r.text,r.status]));if(k!==remKey){remKey=k;if(view==='today'||view==='settings'){const keep=$('#main').scrollTop;render();$('#main').scrollTop=keep}}}
+// One timer for the next reminder; it goes off on the dot.
+function planRem(){clearTimeout(remT);const nx=REMS.filter(r=>r.status==='scheduled').sort((a,b)=>new Date(a.at)-new Date(b.at))[0];if(!nx)return;
+  const ms=new Date(nx.at)-Date.now();if(ms<=0){remFire(nx);planRem();return}remT=setTimeout(planRem,Math.min(ms,6*3600e3))}
+function remFire(r){r.status='due';if(REM_SHOWN.has(r.id))return;if(document.hidden){if(!REM_WAIT.includes(r))REM_WAIT.push(r);return}
+  REM_SHOWN.add(r.id);api('/api/reminders',{op:'seen',id:r.id}).catch(()=>{});
+  const job=remJob(r),txt=`Reminder: ${r.text}`;(hist.main||(hist.main=[])).push({role:'assistant',content:txt});
+  say('main',`<div class="remcard"><div class="remh"><span class="rring">${I(IC_REM)}</span>Reminder · ${esc(remWhen(r))}</div><div class="remt">${esc(r.text)}</div>${job?`<div class="t2">${job}</div>`:''}</div>`,null,`<div class="acts"><button class="act" data-remclr="${r.id}">Clear</button></div>`);
+  remPop(r);if(view==='today'){const keep=$('#main').scrollTop;render();$('#main').scrollTop=keep}}
+function remPop(r){$('#rempop')?.remove();const el=document.createElement('div');el.id='rempop';el.className='rempop';
+  el.innerHTML=`<span class="rring">${I(IC_REM)}</span><div class="txt"><div class="t3">Reminder · ${esc(remWhen(r))}</div><div class="t1">${esc(r.text)}</div>${remJob(r)?`<div class="t2">${remJob(r)}</div>`:''}</div><button class="act" data-remclr="${r.id}">Clear</button><button class="xclr" data-rempopx aria-label="Close">${I('<path d="M6 6l12 12M18 6L6 18"/>')}</button>`;
+  document.body.appendChild(el)}
+function remToday(){if(!REAL||!fon('reminders'))return'';const due=REMS.filter(r=>r.status==='due'),up=REMS.filter(r=>r.status==='scheduled').slice(0,3);if(!due.length&&!up.length)return'';
+  return `<section class="tw-card"><div class="twl"><span>Reminders</span><button class="link" data-alink="page:reminders">All reminders</button></div><div class="list">`+
+    due.map(r=>`<div class="remrow due"><span class="rring">${I(IC_REM)}</span><div class="txt"><div class="t1">${esc(r.text)}</div><div class="t2">${esc(remWhen(r))}${remJob(r)?' · '+remJob(r):''}</div></div><button class="tbtn p" data-remclr="${r.id}">Clear</button></div>`).join('')+
+    up.map(r=>`<div class="remrow"><span class="rdot">${I(IC_REM)}</span><div class="txt"><div class="t1">${esc(r.text)}</div><div class="t2">${esc(remWhen(r))}${remJob(r)?' · '+remJob(r):''}</div></div></div>`).join('')+`</div></section>`}
+function remSettings(){
+  const rows=REMS.map(r=>`<div class="remset${r.status==='due'?' due':''}"><div class="txt"><div class="t1">${esc(r.text)}</div><div class="t2">${r.status==='due'?'Went off ':''}${esc(remWhen(r))}${remJob(r)?' · '+remJob(r):''}${r.by==='agent'?' · set by the Agent':''}</div></div>
+    ${r.status==='due'?`<button class="link" data-remclr="${r.id}">Clear</button>`:`<button class="link" data-remcancel="${r.id}">Cancel</button>`}</div>`).join('')||'<div class="t2 logpad">No reminders yet. Add one here, or ask the Agent, like "remind me Monday at 9 AM to follow up".</div>';
+  const t=new Date(Date.now()+3600e3);t.setMinutes(0,0,0);const dv=new Date(t-t.getTimezoneOffset()*60e3).toISOString().slice(0,16);
+  return `<div class="remadd"><input id="remText" maxlength="200" placeholder="Remind me to…"><input id="remAt" type="datetime-local" value="${dv}"><button class="pbtn sm" id="remAdd">Add</button></div><div id="remList">${rows}</div>`}
+async function remDo(op,id,extra){try{const d=await api('/api/reminders',{op,id,...(extra||{})});setRems(d.reminders);remKey='';const keep=$('#main').scrollTop;if(view==='today'||view==='settings')render();$('#main').scrollTop=keep;return true}
+  catch(x){if(x.status!==402)toast(x.message||'Could not do that. Try again.');return false}}
+document.addEventListener('click',async e=>{
+  const c=e.target.closest('[data-remclr]');if(c){const id=+c.dataset.remclr;document.querySelectorAll(`[data-remclr="${id}"]`).forEach(b=>{if(b.closest('.msg'))b.parentElement.remove()});if($('#rempop')?.querySelector(`[data-remclr="${id}"]`))$('#rempop').remove();if(await remDo('clear',id))toast('Reminder cleared');return}
+  if(e.target.closest('[data-rempopx]')){const p=$('#rempop');p.classList.add('out');setTimeout(()=>p.remove(),250);return}
+  const x=e.target.closest('[data-remcancel]');if(x){if(await remDo('cancel',+x.dataset.remcancel))toast('Reminder cancelled');return}
+  if(e.target.closest('#remAdd')){const text=$('#remText').value.trim(),at=$('#remAt').value;if(!text){$('#remText').focus();return}if(!at)return;
+    if(await remDo('add',null,{text,local:at.replace('T',' ')}))toast('Reminder set for '+new Date(at).toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}
+});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='remText')$('#remAdd')?.click()});
+// The open app says "I'm here" every 30 seconds, so reminders are not also emailed.
+setInterval(()=>{if(REAL&&!document.hidden&&$('#login').hidden)loadRems(true)},30e3);
+document.addEventListener('visibilitychange',()=>{if(document.hidden||!REAL)return;loadRems(true);const w=REM_WAIT.splice(0);w.forEach(r=>{r.status='scheduled';remFire(r)})});
 function modePill(){return REAL?`<button class="amode" data-amode data-tip="${amode()==='plan'?'Ask first: the Agent shows its plan before changing anything. Click for Auto':'Auto: the Agent just does what you ask. Click for Ask first'}">${amode()==='plan'?'Ask first':'Auto'}</button>`:''}
 function aIcons(){return `<div class="aicons"><button class="colb" data-aclear title="Clear chat" aria-label="Clear chat"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"/></svg></button><button class="colb" id="rTog" data-rtog title="Collapse the Agent" aria-label="Collapse the Agent"><svg class="i" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>`}
 /* hover labels: a small dark note that fades in over icon buttons */
@@ -635,8 +878,8 @@ document.addEventListener('click',e=>{
 });
 function renderABar(){
   const j=jobOf(scope);
-  $('#abar').innerHTML=j?`${av(j.co)}<div class="txt"><div class="t1">${esc(j.co)} agent</div><div class="t2">${esc(j.role)} · ${stl(j.status)}</div></div>${modePill()}<button class="home" data-scope-main>Main agent</button>${aIcons()}<button class="done closeA" data-closeA>Close</button>`
-    :`<div class="av spark">${I(SPARK)}</div><div class="txt"><div class="t1">Agent</div><div class="t2">Knows all your jobs <span class="kbd">/</span></div></div>${modePill()}${aIcons()}<button class="done closeA" data-closeA>Close</button>`;
+  $('#abar').innerHTML=j?`${av(j.co)}<div class="txt"><div class="t1">${esc(j.co)} agent</div><div class="t2">${esc(j.role)} · ${stl(j.status)}</div></div>${mailSw()}${modePill()}<button class="home" data-scope-main>Main agent</button>${aIcons()}<button class="done closeA" data-closeA>Close</button>`
+    :`<div class="av spark">${I(SPARK)}</div><div class="txt"><div class="t1">Agent</div><div class="t2">Knows all your jobs <span class="kbd">/</span></div></div>${mailSw()}${modePill()}${aIcons()}<button class="done closeA" data-closeA>Close</button>`;
 }
 document.addEventListener('click',e=>{
   if(e.target.closest('[data-scope-main]'))setScope('main');
@@ -648,14 +891,24 @@ $('#atoggle').onclick=()=>openAgentMobile(true);
 function findCo(t){const all=[...new Set([...jobs.map(j=>j.co),...alerts.map(a=>a.co)])];return all.find(c=>t.includes(c.toLowerCase().split(/[ .]/)[0]))}
 function statusIn(t){if(/reject|closed|delete/.test(t))return'closed';if(/reopen/.test(t))return'saved';if(/accept|offer/.test(t))return'offer';if(/interview/.test(t)&&/(move|mark|to )/.test(t))return'interview';if(/applied/.test(t)&&/(mark|move|i applied|to applied)/.test(t))return'applied';return null}
 const hist={},plans={};let planN=0,AMODE=null;
-const agentFmt=t=>esc(t).replace(/\[([^\]\n]{1,90})\]\(((?:job|step|mail|event|page|point):[\w:.\-]+|https?:\/\/[^\s)]+)\)/g,(m,txt,u)=>/^https?:/.test(u)
-    ?`<a class="alink" href="${u.replace(/&amp;/g,'&').replace(/"/g,'%22')}" target="_blank" rel="noopener">${txt}</a>`
-    :`<a class="alink" href="#" data-alink="${u}">${txt}</a>`).replace(/\n/g,'<br>');
+const agentInl=s=>esc(s).replace(/\[([^\]\n]{1,90})\]\(((?:job|step|mail|event|page|point|mailon):[\w:.\-]+|https?:\/\/[^\s)]+)\)/g,(m,txt,u)=>/^https?:/.test(u)
+    ?`<a class="alink ext" href="${u.replace(/&amp;/g,'&').replace(/"/g,'%22')}" target="_blank" rel="noopener">${txt}<svg class="ax" viewBox="0 0 10 10"><path d="M3 7l4-4M3.5 3H7v3.5"/></svg></a>`
+    :`<a class="alink" href="#" data-alink="${u}">${txt}<svg class="ax" viewBox="0 0 10 10"><path d="M4 2.5L6.5 5 4 7.5"/></svg></a>`).replace(/\*\*([^*\n]{1,160})\*\*/g,'<b>$1</b>');
+// Agent replies: short paragraphs, and numbered items with space between them.
+const agentFmt=t=>{const out=[];let para=[];const flush=()=>{if(para.length){out.push(`<p>${para.join('<br>')}</p>`);para=[]}};
+  for(const line of String(t||'').split('\n')){const l=line.trim();if(!l){flush();continue}
+    const n=/^(\d{1,2})[.)]\s+(.*)$/.exec(l),b=/^[-•]\s+(.*)$/.exec(l);
+    if(n){flush();out.push(`<div class="ali"><span class="aln">${n[1]}</span><div>${agentInl(n[2])}</div></div>`)}
+    else if(b){flush();out.push(`<div class="ali"><span class="aln dot"></span><div>${agentInl(b[1])}</div></div>`)}
+    else para.push(agentInl(l))}
+  flush();return `<div class="afmt">${out.join('')}</div>`};
 // Agent links: open the job, a step's email, an email or an event. The chat stays as it is.
 async function openALink(u){
   const [k,a,b]=u.split(':');
+  if(k==='mailon'){offerMail(scope,true);return}
   const narrow=matchMedia('(max-width:1240px)').matches;
   if(k==='job'){const j=jobs.find(x=>x.id===+a);if(!j){toast('That job is not in My jobs.');return}curJob=j;show('job',true);if(narrow)openAgentMobile(false);setTimeout(()=>flashRecent(j.id),80);return}
+  if(k==='page'&&a==='reminders'){show('settings',true);if(narrow)openAgentMobile(false);setTimeout(()=>{const el=$('#remSec');if(el){el.scrollIntoView({block:'start',behavior:'smooth'});flash($('#remList'))}},80);return}
   if(k==='page'){const v={found:'alerts',myjobs:'jobs',interviews:'interview'}[a]||a;if(!['today','alerts','jobs','interview','stats','settings'].includes(v))return;show(v,true);if(narrow)openAgentMobile(false);setTimeout(()=>flashRecent(v),80);return}
   if(k==='point'){const el=document.querySelector(`[data-aref="${+a}"]`);if(!el){toast('That is no longer on the screen.');return}if(narrow)openAgentMobile(false);glow(el);return}
   if(k==='step'){const j=jobs.find(x=>x.id===+a),t0=j&&(j.tl0||j.tl)[+b];if(!t0){toast('Could not find that step.');return}openStep(j,null,t0);return}
@@ -870,8 +1123,10 @@ function weekEvents(){
   const end=new Date(TODAY.getTime()+7*DAY),out=[];
   jobs.forEach(j=>{const at=parseNext(j.nextRaw);if(!at||at<TODAY||at>=end||j.status==='closed')return;
     const t=(j.tl0||j.tl).find(x=>/\(coming up\)/.test(x[1]));const s=t&&stepOf(t);
-    out.push({j,at,what:s&&STEPL[s]&&s!=='applied'?STEPL[s]+(s==='test'||s==='present'?'':' interview'):'Interview'})});
-  return out.sort((a,b)=>a.at-b.at);
+    out.push({j,at,what:s&&STEPL[s]&&s!=='applied'?STEPL[s]+(s==='test'||s==='present'?'':' interview'):s&&s!=='?'&&!STEPL[s]?esc(s):'Interview'})});
+  // The same company at the same minute is one interview (two copies of a job must never show twice).
+  const seen=new Set();
+  return out.sort((a,b)=>a.at-b.at).filter(e=>{const k=e.j.co.toLowerCase().replace(/[^a-z0-9֐-׿]/g,'')+'|'+(+e.at);if(seen.has(k))return false;seen.add(k);return true});
 }
 function nextAfterWeek(){
   const end=new Date(TODAY.getTime()+7*DAY);let best=null;
@@ -907,6 +1162,7 @@ function renderTodayReal(){
   const soon=cd?jobs.filter(j=>(j.status==='applied'||j.status==='interview')&&!j.next&&j.tl[0]&&(()=>{const d=tlDate(j.tl[0][0]);if(!d)return false;const n=Math.round((TODAY-d)/DAY);return n>=cd-2&&n<cd})()).length:0;
   $('#page').innerHTML=`<div class="hero"><div class="d">${TODAY.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}${bellHtml(notes)}</div><h2>Hi, ${esc(first)}.</h2></div>
   <div class="tdash">
+  ${remToday()}
   <section class="tw-card"><div class="twl"><span>This week</span></div>${week}</section>
   <div class="tw-two">
     <section class="tw-card"><div class="twl"><span>Needs attention${attsT.length?` · ${attsT.length}`:''}</span>${attsT.length>3?`<button class="link" data-attall>${ATT_ALL?'Show less':'See all '+attsT.length}</button>`:''}</div><div class="list" data-sec="att">${attH}</div></section>
@@ -998,7 +1254,8 @@ function renderStatsReal(){
 }
 
 /* login */
-function startApp(){
+const jobsDefault=()=>store.get('jobimp-jobs-view')==='list'?'list':'board';
+function startApp(){jobsMode=jobsDefault();
   $('#login').hidden=true;$('#foundLbl').textContent=REAL?'Search':'Found';$('#meName').textContent=REAL?ME:'Demo account';$('#meAv').textContent=(REAL?ME:'D')[0]||'G';renderGoogle();
   view='today';curJob=null;for(const k in threads)delete threads[k];
   setScope('main');show('today');
@@ -1009,14 +1266,35 @@ const store={get:k=>{try{return localStorage.getItem(k)}catch{return null}},set:
 let GOOGLE_ON=false;
 async function api(path,body){
   const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
-  const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(d.error||'Could not reach the backend.'),{status:r.status});return d;
+  const d=await r.json().catch(()=>({}));
+  if(r.status===402&&d.code==='no_credits')noCredits(d.credits);
+  if(!r.ok)throw Object.assign(new Error(d.error||'Could not reach the backend.'),{status:r.status,code:d.code});return d;
 }
+/* Out of credits (monthly cap, Gilad 2026-12-12): any action that needs AI shows this card. Payments are not built yet. */
+const money=n=>'$'+(+n||0).toFixed(2);
+function noCredits(c){
+  openModal('This needs credits',`<div class="t2">You used all your credits for this month${c?` (${money(c.used)} of ${money(c.cap)})`:''}. Upgrade, or add credits to keep using the Agent and job search.</div>
+    <div class="row" style="margin-top:16px;gap:8px;display:flex"><button class="pbtn" data-buy="upgrade">Upgrade</button><button class="pbtn" data-buy="add">Add credits ($)</button></div>
+    <div class="foot" style="margin-top:10px">Credits start again on the 1st of next month.</div>`);
+  $('#mBody').querySelectorAll('[data-buy]').forEach(x=>x.onclick=()=>toast('Payments are coming soon.'));
+}
+function creditsHtml(c){
+  if(!c)return '<div class="t2">Could not load your credits.</div>';
+  const pct=c.cap>0?Math.min(100,Math.round(c.used/c.cap*100)):100;
+  return `<div class="t2"><b>${money(c.left)}</b> left of ${money(c.cap)} this month${c.out?' · out of credits':''}</div>
+    <div style="height:4px;border-radius:2px;background:rgba(255,255,255,.1);margin:8px 0 4px;max-width:320px"><div style="height:100%;width:${pct}%;border-radius:2px;background:${c.out?'#e5736b':'rgba(255,255,255,.6)'}"></div></div>
+    <div class="foot">Used ${money(c.used)}: AI ${money(c.ai)}, job site searches ${money(c.jobs)}. Starts again on the 1st.</div>`;
+}
+// Admin "view as user" (read only). Only the admin's browser has this; the user is never told.
+function showViewBar(u){const b=$('#viewbar');b.innerHTML=`Viewing as <b>${esc(u.email||u.name||u.id)}</b> · read only <a href="/api/view-as?exit=1">Exit</a>`;b.hidden=false}
 function signOut(){store.del('jobimp-token');store.del('jobimp-account');api('/api/login',{logout:true}).catch(()=>{})}
 async function openReal(){
+  try{setFeat(await api('/api/login'))}catch{}
   const d=await api('/api/jobs');loadReal(d);startApp();
   try{api('/api/jobs',{op:'tz',tz:Intl.DateTimeFormat().resolvedOptions().timeZone})}catch{}
   loadCleared();
   if(GOOGLE.importing&&GOOGLE.ai!==false)runImport();else{linkOldMail();orderSteps()}
+  loadMail();loadRems(true);
 }
 $('#login').addEventListener('click',async e=>{
   if(e.target.closest('[data-acc="demo"]')){if($('#rem').checked)store.set('jobimp-account','demo');loadDemo();startApp();return}
@@ -1032,7 +1310,7 @@ document.addEventListener('click',e=>{if(e.target.closest('[data-switch]')){sign
 (async function autoLogin(){
   const msg={connected:'',denied:'Google sign-in was canceled.',failed:'Google sign-in did not work. Try again.',taken:'That Google account is already used by another JobImp account.',off:'Google sign-in is not set up yet.'};
   const gq=new URLSearchParams(location.search).get('google');if(gq)history.replaceState(null,'',location.pathname);
-  let me=null;try{const d=await api('/api/login');me=d.user;GOOGLE_ON=!!d.google}catch{}
+  let me=null;try{const d=await api('/api/login');me=d.user;GOOGLE_ON=!!d.google;setFeat(d);if(d.viewing&&me)showViewBar(me)}catch{}
   if(gq&&msg[gq])toast(msg[gq]);
   try{
     if(me){await openReal();if(gq==='connected')toast('Gmail connected. Reading your job emails…');return}
@@ -1115,14 +1393,26 @@ function tlDate(label){
   if(d-t0>120*864e5)d=new Date(t0.getFullYear()-1,MON[m[1]],+m[2]);
   return d;
 }
-function visualTimeline(j){
+// All activity, newest on top. Closed, it shows just the newest item; "Show all activity" opens the rest.
+function activityBox(j){
+  const n=j.tl.length;if(!n)return '';
+  const lim=actOpen?0:1;
+  const rows=actItems(j).slice(0,lim||undefined);
+  const body=tlMode==='List'?`<div class="list tl">${rows.map(({t,k})=>`<div class="row${stepTap(t[1],t[2])?' tap':''}"${stepTap(t[1],t[2])?` data-step="${k}" role="button" tabindex="0"`:''}><span class="d">${t[0]}</span><span class="x">${esc(t[1])}${t[2]?.f?`<span class="clip">${I(IC_CLIP)}</span>`:''}</span></div>`).join('')}</div>`:visualTimeline(j,lim);
+  return `<div class="tlh actv"><div class="lbl">${actOpen?'All activity':'Latest activity'}</div>${actOpen?`<div class="seg sm">${['Timeline','List'].map(m=>`<button class="${tlMode===m?'on':''}" data-tlm="${m}">${m}</button>`).join('')}</div>`:''}</div>
+    ${body}${n>1?`<button class="pbtn sm actt" data-act aria-expanded="${actOpen}">${actOpen?'Hide all activity':`Show all activity (${n})`}</button>`:''}`;
+}
+const actItems=j=>j.tl.map((t,k)=>({t,k,d:tlDate(t[0])||0})).sort((a,b)=>b.d-a.d||a.k-b.k);
+function visualTimeline(j,lim){
   const t0=new Date(new Date().toDateString());
-  let ev=j.tl.map((t,k)=>({d:tlDate(t[0]),label:t[0],x:t[1],k,m:t[2]})).filter(e=>e.d).sort((a,b)=>a.d-b.d);
+  let ev=actItems(j).filter(e=>e.d).map(({t,k,d})=>({d,label:t[0],x:t[1],k,m:t[2]}));
   if(!ev.length)return '<div class="empty">No dates yet.</div>';
-  const items=[];let todayIn=false;
-  ev.forEach(e=>{if(!todayIn&&e.d>t0){items.push({today:true,d:t0});todayIn=true}items.push(e)});
+  if(lim)ev=ev.slice(0,lim);
+  // Newest first: future steps, then "Today", then the past.
+  const items=[];let todayIn=!!lim;
+  ev.forEach(e=>{if(!todayIn&&e.d<=t0){items.push({today:true,d:t0});todayIn=true}items.push(e)});
   if(!todayIn)items.push({today:true,d:t0});
-  const dn=(a,b)=>Math.round((b-a)/864e5);
+  const dn=(a,b)=>Math.round(Math.abs(b-a)/864e5);
   let h='';
   items.forEach((e,i)=>{
     if(i){const g=dn(items[i-1].d,e.d),px=Math.round(Math.min(64,6+Math.sqrt(g)*9));
@@ -1130,7 +1420,7 @@ function visualTimeline(j){
     if(e.today)h+=`<div class="ve today"><i></i><span class="vd">Today</span><span class="vx"></span></div>`;
     else h+=`<div class="ve${e.d>t0?' fut':''}${/reject|closed/i.test(e.x)?' bad':''}${stepTap(e.x,e.m)?' tap':''}"${stepTap(e.x,e.m)?` data-step="${e.k}" role="button" tabindex="0"`:''}><i></i><span class="vd">${esc(e.label)}</span><span class="vx">${esc(e.x)}${e.m?.f?`<span class="clip" title="${e.m.f} file${e.m.f>1?'s':''}">${I(IC_CLIP)}</span>`:''}</span></div>`;
   });
-  return `<div class="vtl">${h}</div>`;
+  return `<div class="vtl${items.length<2?' one':''}">${h}</div>`;
 }
 
 /* tap a timeline step: see its email or calendar event, with files. Read only. */
@@ -1182,6 +1472,8 @@ function renderSettings(){
     <div class="lbl" style="margin-top:0">Auto-close</div>
     <div class="setrow">Move a job to Closed after <input id="closeDays" type="number" min="0" max="365" value="${d}"> days with no news.<button class="pbtn" id="saveClose">Save</button></div>
     <div class="foot" style="margin-top:6px">Counts from the last email, interview or move. 0 means never.</div>
+    ${REAL&&fon('reminders')?`<div class="lbl" id="remSec">Reminders</div>${remSettings()}`:''}
+    ${REAL?`<div class="lbl">Credits</div><div id="credits"><div class="t2">Loading…</div></div>`:''}
     ${REAL?`<div class="lbl">Agent</div>
       <div class="logh"><div class="t2">Show a small pop-up when the Agent changes something on another page.</div>
       <button class="tgl${popOn()?' on':''}" id="popTog" role="switch" aria-checked="${popOn()}" aria-label="Agent pop-ups"><i></i></button></div>
@@ -1194,6 +1486,7 @@ function renderSettings(){
       <div class="coll${LOGST.open?' open':''}" id="logColl"><div><div id="logBody">${logHtml()}</div></div></div>
 `:''}`;
   $('#saveClose').onclick=saveClose;
+  if(REAL)api('/api/login').then(d=>{const el=$('#credits');if(el)el.innerHTML=creditsHtml(d.credits)}).catch(()=>{const el=$('#credits');if(el)el.innerHTML=creditsHtml(null)});
   if(REAL)$('#logTog').onclick=toggleLog;
   if(REAL){$('#alogTog').onclick=toggleALog;$('#popTog').onclick=e=>{const on=!popOn();store.set('jobimp-agent-pop',on?'on':'off');e.currentTarget.classList.toggle('on',on);e.currentTarget.setAttribute('aria-checked',on);toast(on?'Pop-ups on':'Pop-ups off')}}
 }
@@ -1341,25 +1634,31 @@ function moveJob(j,s){
 
 /* drag and drop: board cards to columns, list rows to phase tabs. Mouse: drag. Touch: press and hold, then drag. */
 let drag=null,eatClick=false;
-function dragTarget(x,y){const el=document.elementFromPoint(x,y);return el&&el.closest('[data-drop]')}
+function dragTarget(x,y){const el=document.elementFromPoint(x,y);if(!el)return null;const t=el.closest('[data-drop]');return drag?.col?(t&&t.dataset.drop.startsWith('step:')?t:null):t}
 function dragStart(){
   if(!drag||drag.on)return;drag.on=true;const r=drag.el.getBoundingClientRect();
-  const g=drag.el.cloneNode(true);g.classList.add('ghost');g.style.width=r.width+'px';g.removeAttribute('data-open');
+  const g=drag.el.cloneNode(true);g.classList.add('ghost');if(drag.col)g.classList.add('cghost');g.style.width=r.width+'px';g.removeAttribute('data-open');
   drag.dx=drag.x-r.left;drag.dy=drag.y-r.top;drag.g=g;document.body.appendChild(g);drag.el.classList.add('dragging');document.body.classList.add('is-dragging');
   dragMove(drag.x,drag.y);if(navigator.vibrate&&drag.touch)navigator.vibrate(15);
 }
 function dragMove(x,y){
   drag.g.style.transform=`translate(${x-drag.dx}px,${y-drag.dy}px) rotate(1.5deg)`;
-  const t=dragTarget(x,y);if(t!==drag.t){drag.t?.classList.remove('drop-on');drag.t=t;const j=jobs.find(q=>q.id===drag.id);if(t&&t.dataset.drop!==j?.status)t.classList.add('drop-on')}
+  const t=dragTarget(x,y);
+  if(drag.col){const r=t?.getBoundingClientRect(),after=!!r&&x>r.left+r.width/2;if(t!==drag.t||after!==drag.after){drag.t?.classList.remove('cdrop-l','cdrop-r');drag.t=t;drag.after=after;if(t&&t.dataset.drop!=='step:'+drag.col)t.classList.add(after?'cdrop-r':'cdrop-l')}return}
+  if(t!==drag.t){drag.t?.classList.remove('drop-on');drag.t=t;const j=jobs.find(q=>q.id===drag.id);if(t&&t.dataset.drop!==j?.status)t.classList.add('drop-on')}
 }
 function dragEnd(drop){
   if(!drag)return;clearTimeout(drag.timer);const d=drag;drag=null;
-  if(!d.on)return;d.g.remove();d.el.classList.remove('dragging');document.body.classList.remove('is-dragging');d.t?.classList.remove('drop-on');
+  if(!d.on)return;d.g.remove();d.el.classList.remove('dragging');document.body.classList.remove('is-dragging');d.t?.classList.remove('drop-on','cdrop-l','cdrop-r');
   eatClick=true;setTimeout(()=>eatClick=false,0);
+  if(d.col){const to=d.t?.dataset.drop.slice(5);if(drop&&to&&to!==d.col)moveCol(d.col,to,d.after);return}
   if(drop&&d.t){const j=jobs.find(q=>q.id===d.id),s=d.t.dataset.drop;if(j&&s.startsWith('step:'))setStep(j,s.slice(5));else if(j&&s!==j.status)moveJob(j,s)}
 }
 document.addEventListener('pointerdown',e=>{
-  const it=e.target.closest('[data-drag]');if(!it||(e.pointerType==='mouse'&&e.button!==0)||e.target.closest('[data-del]'))return;
+  if(e.pointerType==='mouse'&&e.button!==0)return;
+  const ch=e.target.closest('[data-cdrag]');
+  if(ch&&!e.target.closest('[data-cdel],[data-ci]')){if(e.pointerType==='mouse')e.preventDefault();drag={el:ch,col:ch.dataset.cdrag,x:e.clientX,y:e.clientY,on:false,touch:e.pointerType!=='mouse'};if(drag.touch)drag.timer=setTimeout(dragStart,380);return}
+  const it=e.target.closest('[data-drag]');if(!it||e.target.closest('[data-del]'))return;
   drag={el:it,id:+it.dataset.drag,x:e.clientX,y:e.clientY,on:false,touch:e.pointerType!=='mouse'};
   if(drag.touch)drag.timer=setTimeout(dragStart,380);
 });

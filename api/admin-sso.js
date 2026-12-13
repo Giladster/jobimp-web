@@ -15,7 +15,7 @@ module.exports = A.handle(async (req, res) => {
   if (!OK_BACK.test(back)) return res.status(400).json({ error: 'Unknown admin site.' });
   const secret = process.env.ADMIN_SSO_SECRET;
   if (!secret) return res.status(503).json({ error: 'ADMIN_SSO_SECRET is not set yet.' });
-  const uid = A.sessionUser(req);
+  const uid = A.realUser(req);
   if (!uid) return go(res, '/api/google?start=1&next=' + encodeURIComponent('/api/admin-sso?back=' + encodeURIComponent(back)));
   const admins = String(process.env.ADMIN_USERS || 'gilad').split(',').map(s => s.trim()).filter(Boolean);
   const { rows } = await q('select id, google_email from users where id=$1', [uid]);

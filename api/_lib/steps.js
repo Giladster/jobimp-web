@@ -3,16 +3,35 @@
 // (the meeting day, not the day the invite was sent). Steps you added or edited yourself are never changed.
 const { z } = require('zod');
 const O = require('./obs');
+const C = require('./credits');
 const { q } = require('./db');
 const { getMessage, gapi, CAL } = require('./google');
 const { hasKey, STEPS, MODEL } = require('./ai');
 const { labelDate } = require('./sync');
 
-const Out = z.object({ items: z.array(z.object({ i: z.number().int(), step: z.enum(STEPS), day: z.string() })) });
+const Out = z.object({ items: z.array(z.object({ i: z.number().int(), step: z.string(), day: z.string() })) });
+// A step is one of the usual ones (STEPS) or a short custom name for a stage some jobs have (LeetCode, Group dynamics, CEO interview...).
+const KNOWN = STEPS.filter(s => s !== 'none');
+function cleanStep(v, names) {
+  const t = String(v || '').trim().replace(/\s+/g, ' ').slice(0, 30);
+  if (!t || /^(none|-)$/i.test(t)) return '-';
+  const low = t.toLowerCase();
+  if (KNOWN.includes(low)) return low;
+  const same = names.find(n => n.toLowerCase() === low);
+  return same || t.charAt(0).toUpperCase() + t.slice(1);
+}
+// Custom step names already in use by this user, so Claude reuses them.
+async function customNames(uid) {
+  const { rows } = await q(`select distinct e->2->>'t' as t from jobs, jsonb_array_elements(tl) e where user_id=$1 and e->2->>'t' is not null`, [uid]);
+  const u = await q('select board_cols from users where id=$1', [uid]);
+  const added = Array.isArray(u.rows[0]?.board_cols?.added) ? u.rows[0].board_cols.added : [];
+  return [...new Set([...rows.map(r => r.t), ...added])].filter(t => t && t !== '-' && !KNOWN.includes(t)).slice(0, 60);
+}
 
 const SYSTEM = `You get everything known about one person's hiring process with one company: emails, calendar invites and notes, oldest first.
 Work out the real story of the process, then for each item return:
-- step: which stage this item is part of. applied (the application) | hr (a call or interview with a recruiter, HR or talent person, or a first intro call with them) | test (getting, doing or sending back a home assignment, a technical or coding test, exercise or case study, including a test done live or in person) | present (a meeting where the user presents their assignment, or a sales or role-play simulation based on it; read the context: a meeting after a task is often a presentation, but it can also be a live test or a normal interview) | manager (an interview with the hiring manager, team lead, team members, peers, founders or executives, or any later interview round) | references (reference checks) | offer (an offer or salary talk) | none (reminders, plain confirmations, follow-ups, rejections, notes, and anything else that is not a stage itself).
+- step: which stage this item is part of. applied (the application) | hr (a call or interview with a recruiter, HR or talent person, or a first intro call with them) | test (getting, doing or sending back a home assignment, a technical or coding test, exercise or case study, including a test done live or in person) | present (a meeting where the user presents their assignment, or a sales or role-play simulation based on it; read the context: a meeting after a task is often a presentation, but it can also be a live test or a normal interview) | manager (an interview with the hiring manager, team lead, team members, peers, founders or executives, or any later interview round) | final (a later call with HR, a recruiter or talent after the interviews, e.g. a final HR, culture or salary-expectations talk) | references (reference checks) | offer (an offer or salary talk) | none (reminders, plain confirmations, follow-ups, rejections, notes, and anything else that is not a stage itself).
+  If an item is a distinct kind of stage that none of these fit well (e.g. a LeetCode or live coding round, group dynamics, a CEO or VP interview, a product sense interview), give a short name of 1 to 3 words instead, in English, e.g. "LeetCode", "Group dynamics", "CEO interview". Reuse a name from "Custom steps already used" when it means the same thing; never make a second name for the same kind of stage.
   Read each item's whole context (body, description, meeting link, attachments) before deciding. A calendar event the user made for themselves with no details may just be a personal reminder: none.
   The same meeting often shows up several times (invite, calendar event, confirmation, reschedule). Give all of them the same step. A reschedule or a "set" notice belongs to the step of its meeting.
 - day: "YYYY-MM-DD", the day this step really happened. For a meeting, the day the meeting took place (after any reschedule), not the day the email was sent. For anything else, the item's own date.
@@ -25,6 +44,7 @@ let client = null;
 async function askClaude(text, uid, label) {
   if (!client) { const Anthropic = require('@anthropic-ai/sdk'); client = new Anthropic(); }
   const { zodOutputFormat } = require('@anthropic-ai/sdk/helpers/zod');
+  if (await C.out(uid)) return null; // out of credits this month
   const cfg = await O.agentConfig('steps', DEF, uid);
   const t0 = Date.now();
   let r;
@@ -76,14 +96,15 @@ async function orderJob(user, j) {
       blocks.push(`<item i="${i}" date="${iso(x.d)}">\nTimeline line: ${x.t[1]}${who}${body ? '\n' + body : ''}\n</item>`);
     }
     const label = `Job ${j.id}: ${j.co} / ${j.role || '?'}\n` + list.map((x, i) => `${i}. ${iso(x.d)} ${x.t[1]}`).join('\n');
-    const out = await askClaude(`Company: ${j.co}\nRole: ${j.role}\n\n${blocks.join('\n\n')}`, user.id, label);
+    const names = await customNames(user.id);
+    const out = await askClaude(`Company: ${j.co}\nRole: ${j.role}\nCustom steps already used: ${names.length ? names.join(', ') : '(none yet)'}\n\n${blocks.join('\n\n')}`, user.id, label);
     if (!out) return false;
     const byI = new Map(out.map(o => [o.i, o]));
     list.forEach((x, i) => {
       const o = byI.get(i);
       if (!o || fixed(x.t[2]) || APP_LINE.test(String(x.t[1]))) return;
       const m = x.t[2] || (x.t[2] = { s: '', id: '' });
-      m.t = o.step === 'none' ? '-' : o.step;
+      m.t = cleanStep(o.step, names); if (!names.includes(m.t) && !KNOWN.includes(m.t) && m.t !== '-') names.push(m.t);
       if (/^\d{4}-\d{2}-\d{2}$/.test(o.day)) m.d = o.day; else delete m.d;
     });
   }

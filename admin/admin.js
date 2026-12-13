@@ -113,8 +113,8 @@ function showLogin(msg) {
 
 /* ---------- layout + routing ---------- */
 const PAGES = [
-  ['overview', 'Overview'], ['funnel', 'User funnel'], ['agents', 'Agents'], ['ai', 'AI calls'], ['users', 'Users'], ['usage', 'Usage'], ['logs', 'App logs'],
-  ['search', 'Job search'], ['sources', 'Data sources'], ['google', 'Gmail & Calendar'], ['vectors', 'Vector DB'], ['ab', 'A/B tests'], ['flags', 'Switches'], ['settings', 'Settings'],
+  ['overview', 'Overview'], ['funnel', 'User funnel'], ['agents', 'Agents'], ['ai', 'AI calls'], ['evals', 'Evals'], ['users', 'Users'], ['usage', 'Usage'], ['logs', 'App logs'],
+  ['search', 'Job search'], ['sources', 'Data sources'], ['google', 'Gmail & Calendar'], ['vectors', 'Vector DB'], ['ab', 'A/B tests'], ['features', 'Features'], ['settings', 'Settings'],
 ];
 let timer = null, CODE = '';
 function shell() {
@@ -126,7 +126,7 @@ function shell() {
 async function route() {
   if (timer) { clearInterval(timer); timer = null; }
   const [page, arg] = (location.hash.slice(1) || 'overview').split('/');
-  const nav = page === 'user' ? 'users' : page;
+  const nav = page === 'user' ? 'users' : page === 'eval' ? 'evals' : page;
   document.querySelectorAll('nav a[data-k]').forEach(a => a.classList.toggle('on', a.dataset.k === nav));
   const main = $('#main'); if (!main) return;
   main.innerHTML = '<p class="dim">Loading…</p>';
@@ -135,6 +135,9 @@ async function route() {
 }
 window.addEventListener('hashchange', route);
 
+const EVST = { agent: '', flag: '', days: 7, user: '' };
+const AGENT_NAMES = { search: 'Job search', agent: 'Agent (chat)', email_reader: 'Email reader', steps: 'Steps builder', job_reader: 'Job reader', search_agent: 'Search agent' };
+const flagPills = r => [r.f_error && pill('error', 'bad'), r.f_slow && pill('slow', 'warn'), r.f_reask && pill('asked again', 'warn'), r.f_undo && pill('undone', 'bad')].filter(Boolean).join(' ');
 const head = (title, sub) => `<h1>${esc(title)}</h1><p class="sub">${sub || ''}</p>`;
 
 const VIEWS = {
@@ -192,6 +195,83 @@ const VIEWS = {
   },
 
   /* ---------- AI calls ---------- */
+  /* ---------- Evals: traces, flags, ratings ---------- */
+  async evals(m) {
+    const st = EVST;
+    m.innerHTML = head('Evals', 'Every AI request step by step: what was asked, each action and its result, and the answer. Problem requests are flagged automatically. Rate answers good or bad.') + `
+      <div class="tiles" id="etiles"></div>
+      <div class="row" style="margin:18px 0 12px">
+        <select id="ea"><option value="">All agents</option></select>
+        <select id="ef">${[['', 'All requests'], ['flagged', 'Flagged (any problem)'], ['error', 'Errors'], ['slow', 'Slow (over 20s)'], ['reask', 'Asked again within 2 min'], ['undo', 'User pressed Undo'], ['bad', 'Rated bad'], ['good', 'Rated good'], ['unrated', 'Not rated']].map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>
+        <select id="ed">${[[1, 'Last 24 hours'], [7, 'Last 7 days'], [30, 'Last 30 days'], [90, 'Last 90 days']].map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>
+        <input id="eu" placeholder="User email or id" style="width:190px">
+        <button id="ego">Show</button></div>
+      <div class="tablewrap"><table><thead><tr><th>When</th><th>User</th><th>Agent</th><th>Question / input</th><th>Steps</th><th>Time</th><th>Cost</th><th>Flags</th><th>Rating</th></tr></thead><tbody id="rows"></tbody></table></div>
+      <div style="margin-top:12px"><button id="more">Load more</button></div>`;
+    $('#ef').value = st.flag; $('#ed').value = String(st.days); $('#eu').value = st.user;
+    let off = 0;
+    const load = async reset => {
+      if (reset) { off = 0; $('#rows').innerHTML = ''; }
+      const { rows, sum, agents } = await api('evals', { agent: st.agent, flag: st.flag, days: st.days, user: st.user, offset: off, limit: 50 });
+      if (reset) {
+        if ($('#ea').options.length === 1) { $('#ea').insertAdjacentHTML('beforeend', agents.map(a => `<option value="${esc(a)}">${esc(AGENT_NAMES[a] || a)}</option>`).join('')); $('#ea').value = st.agent; }
+        const t = (k, v, f, s) => `<a href="#evals" class="tile" data-f="${f}"><div class="k">${k}</div><div class="v">${num(v)}</div>${s ? `<div class="s">${s}</div>` : ''}</a>`;
+        $('#etiles').innerHTML = t('Requests', sum.n, '') + t('Flagged', sum.flagged, 'flagged', pct(sum.flagged, sum.n) + ' of requests') + t('Errors', sum.errors, 'error') + t('Slow', sum.slow, 'slow', 'over 20 seconds')
+          + t('Asked again', sum.reask, 'reask', 'within 2 minutes') + t('Undone', sum.undo, 'undo', 'user pressed Undo') + t('Rated good', sum.good, 'good') + t('Rated bad', sum.bad, 'bad');
+      }
+      off += rows.length;
+      $('#rows').insertAdjacentHTML('beforeend', rows.map(r => `<tr class="click" data-id="${r.id}"><td style="white-space:nowrap">${dt(r.at)}</td>
+        <td>${r.user_id ? esc(r.email || r.user_id) : '<span class="faint">admin</span>'}</td><td style="white-space:nowrap">${esc(AGENT_NAMES[r.agent] || r.agent)}${r.meta?.mode === 'plan confirmed' ? ' ' + pill('plan OK', 'accent') : ''}</td>
+        <td>${esc(r.input || '–')}</td><td>${r.nsteps || '–'}</td><td>${ms(r.ms)}</td><td>${money(r.cost)}</td><td>${flagPills(r)}</td><td>${r.rating === 1 ? pill('good', 'good') : r.rating === -1 ? pill('bad', 'bad') : ''}</td></tr>`).join(''));
+      $('#more').hidden = rows.length < 50;
+      if (!off) $('#rows').innerHTML = '<tr><td colspan="9" class="empty">Nothing here.</td></tr>';
+    };
+    const go = () => { st.agent = $('#ea').value; st.flag = $('#ef').value; st.days = +$('#ed').value; st.user = $('#eu').value.trim(); load(true); };
+    $('#etiles').onclick = e => { const a = e.target.closest('[data-f]'); if (!a) return; e.preventDefault(); $('#ef').value = a.dataset.f; go(); };
+    $('#rows').onclick = e => { const tr = e.target.closest('tr.click'); if (tr) location.hash = 'eval/' + tr.dataset.id; };
+    $('#ego').onclick = go; $('#ea').onchange = go; $('#ef').onchange = go; $('#ed').onchange = go;
+    $('#eu').onkeydown = e => { if (e.key === 'Enter') go(); };
+    $('#more').onclick = () => load(false);
+    await load(true);
+  },
+
+  async eval(m, id) {
+    const { row: r, undo, next, search: sr } = await api('eval_trace', { id });
+    const q0 = sr ? sr.words : (r.input || '').replace(/^<screen[\s\S]*?<\/screen>\s*/, '');
+    const tr = sr ? sr.steps : Array.isArray(r.trace) ? r.trace : [];
+    const pretty = v => { try { return JSON.stringify(typeof v === 'string' ? JSON.parse(v) : v, null, 2); } catch { return String(v ?? ''); } };
+    let n = 0;
+    const stepHtml = x => {
+      n++;
+      const io = (a, b) => `<div class="grid2"><div><span class="dim">Sent</span><div class="pre">${esc(pretty(a))}</div></div><div><span class="dim">Result</span><div class="pre">${esc(pretty(b))}</div></div></div>`;
+      if (x.t === 'model') return `<div class="tstep"><div class="tnum">${n}</div><div class="grow"><div class="row"><b>${esc(x.title || `Claude ${x.calls?.length ? 'decided to act' : 'answered'}`)}</b>${x.error || x.ok === false ? pill('failed', 'bad') : ''}<span class="faint grow" style="text-align:right">${x.model ? esc(x.model.replace('claude-', '')) + ' · ' : ''}${big(x.in)} in · ${big(x.out)} out${x.cost != null ? ' · ' + money(x.cost) : ''} · ${ms(x.ms)}</span></div>
+        ${x.error ? `<p class="err">${esc(x.error)}</p>` : ''}${x.text ? `<div class="pre">${esc(x.text)}</div>` : ''}${x.sent != null ? io(x.sent, x.result ?? '') : ''}${x.calls?.length ? `<div class="dim" style="margin-top:6px">Next: ${x.calls.map(c => esc(c)).join(', ')}</div>` : ''}</div></div>`;
+      if (x.title) return `<div class="tstep"><div class="tnum act">${n}</div><div class="grow"><div class="row"><b>${esc(x.title)}</b>${x.ok ? '' : pill('failed', 'bad')}<span class="faint grow" style="text-align:right">${x.ms != null ? ms(x.ms) : ''}</span></div>${io(x.input, x.result)}</div></div>`;
+      return `<div class="tstep"><div class="tnum act">${n}</div><div class="grow"><div class="row"><b>Action: ${esc(x.name)}</b>${x.ok ? pill('worked', 'good') : pill('failed', 'bad')}<span class="faint grow" style="text-align:right">${ms(x.ms)}</span></div>
+        <div class="grid2"><div><span class="dim">Sent</span><div class="pre">${esc(pretty(x.input))}</div></div><div><span class="dim">Result</span><div class="pre">${esc(pretty(x.result))}</div></div></div></div></div>`;
+    };
+    const changes = r.meta?.changes || undo?.items || [];
+    m.innerHTML = `<p><a href="#evals">← Evals</a></p>` + head(q0.length > 120 ? q0.slice(0, 120) + '…' : q0 || '(no input)',
+      `${esc(sr ? 'Job search' : AGENT_NAMES[r.agent] || r.agent)} · ${r.user_id ? `<a href="#user/${encodeURIComponent(r.user_id)}">${esc(r.email || r.user_id)}</a>` : 'admin'} · ${dt(sr ? sr.at : r.at)}`) + (sr ? `
+      <div class="tiles">${tile('Time', ms(sr.ms), 'from search to results')}${tile('Cost', money(sr.cost), 'AI + job sites')}${tile('Tokens', `${big(sr.tokens_in)} / ${big(sr.tokens_out)}`, 'in / out')}${tile('Results', num(sr.n))}${tile('Steps', num(tr.length))}</div>
+      <div class="row" style="margin-top:12px">${flagPills({ f_error: sr.any_error, f_slow: sr.ms > 180000 }) || '<span class="faint">No problems found automatically.</span>'}</div>` : `
+      <div class="tiles">${tile('Time', ms(r.ms))}${tile('Cost', money(r.cost))}${tile('Tokens', `${big(r.input_tokens + r.cache_read)} / ${big(r.output_tokens)}`, 'in / out')}${tile('Model', (r.model || '–').replace('claude-', ''), r.meta?.mode || '')}${tile('Steps', num(tr.length || 1))}</div>
+      <div class="row" style="margin-top:12px">${flagPills({ f_error: !r.ok, f_slow: (r.ms || 0) > 20000, f_reask: !!next, f_undo: !!(undo && undo.undone && undo.can_undo) }) || '<span class="faint">No problems found automatically.</span>'}</div>`) + `
+      <h2>Your rating</h2>
+      <div class="card"><div class="row"><button data-r="1" class="${r.rating === 1 ? 'primary' : ''}">👍 Good</button><button data-r="-1" class="${r.rating === -1 ? 'primary' : ''}">👎 Bad</button>${r.rating ? '<button data-r="0" class="link">Clear</button>' : ''}<span class="faint">${r.rated_at ? 'rated ' + dt(r.rated_at) : ''}</span></div>
+        <label style="margin-top:10px">Note (what was wrong, what it should have done)<textarea id="enote" rows="2">${esc(r.rating_note || '')}</textarea></label></div>
+      ${r.error ? `<h2>Error</h2><p class="err">${esc(r.error)}</p>` : ''}
+      <h2>${tr.length ? 'Steps' : 'What went in'}</h2>
+      ${tr.length ? `<div class="card">${(q0 ? `<div class="tstep"><div class="tnum">Q</div><div class="grow"><b>Asked</b><div class="pre">${esc(q0)}</div></div></div>` : '') + tr.map(stepHtml).join('')}</div>` : `<div class="pre">${esc(r.input || '–')}</div>`}
+      ${sr ? '' : `<h2>${r.agent === 'agent' ? 'Final answer' : 'What came out'}</h2><div class="pre">${esc(r.output || '–')}</div>`}
+      ${changes.length ? `<h2>What changed</h2><div class="card">${changes.map(c => `<div>• ${esc(c.text || JSON.stringify(c))}</div>`).join('')}${undo ? `<p class="faint" style="margin:8px 0 0">${undo.undone && undo.can_undo ? 'The user pressed Undo on this.' : 'Not undone.'}</p>` : ''}</div>` : ''}
+      ${next ? `<h2>Asked next (within 2 min)</h2><p><a href="#eval/${next.id}">${esc((next.input || '').replace(/^<screen[\s\S]*?<\/screen>\s*/, '').slice(0, 200))}</a> <span class="faint">${dt(next.at)}</span></p>` : ''}`;
+    m.querySelectorAll('[data-r]').forEach(b => b.onclick = async () => {
+      try { await api('eval_rate', { id: r.id, rating: +b.dataset.r, note: $('#enote').value }); toast('Saved'); route(); } catch (e) { toast(e.message, true); }
+    });
+    $('#enote').onblur = async () => { if (($('#enote').value || '') !== (r.rating_note || '')) { try { await api('eval_rate', { id: r.id, rating: r.rating || 0, note: $('#enote').value }); r.rating_note = $('#enote').value; toast('Note saved'); } catch (e) { toast(e.message, true); } } };
+  },
+
   async ai(m, arg) {
     const st = { agent: arg || '', user: '', errors: false, offset: 0 };
     const { agents } = await api('agents', { days: 1 });
@@ -227,7 +307,7 @@ const VIEWS = {
   async users(m) {
     m.innerHTML = head('Users', 'Search by email, name or id. Tap a user to see their chats, emails read, logs and jobs.') + `
       <div class="row" style="margin-bottom:12px"><input id="us" class="grow" placeholder="Search email or name…" style="max-width:360px"><span class="dim" id="ut"></span></div>
-      <div class="tablewrap"><table><thead><tr><th>Email</th><th>Name</th><th>Joined</th><th>Last seen</th><th>Gmail</th><th>Jobs</th><th>Agent questions</th><th>AI cost</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+      <div class="tablewrap"><table><thead><tr><th>Email</th><th>Name</th><th>Joined</th><th>Last seen</th><th>Gmail</th><th>Jobs</th><th>Agent questions</th><th>AI cost</th><th>This month / cap</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
       <div style="margin-top:12px"><button id="more" hidden>Load more</button></div>`;
     let off = 0, q = '', t = null;
     const load = async reset => {
@@ -235,8 +315,8 @@ const VIEWS = {
       const { rows, total } = await api('users', { search: q, offset: off, limit: 50 });
       off += rows.length; $('#ut').textContent = `${num(total)} users`;
       $('#rows').insertAdjacentHTML('beforeend', rows.map(u => `<tr class="click" onclick="location.hash='user/${encodeURIComponent(u.id)}'"><td>${esc(u.email || '–')}</td><td>${esc(u.name)}</td><td>${day(u.created_at)}</td><td>${ago(u.last_seen)}</td>
-        <td>${u.gmail ? pill('connected', 'good') : pill('no')}</td><td>${num(u.jobs)}</td><td>${num(u.questions)}</td><td>${money(u.cost)}</td><td>${u.disabled ? pill('paused', 'bad') : ''}</td></tr>`).join(''));
-      if (!off) $('#rows').innerHTML = '<tr><td colspan="9" class="empty">No users found.</td></tr>';
+        <td>${u.gmail ? pill('connected', 'good') : pill('no')}</td><td>${num(u.jobs)}</td><td>${num(u.questions)}</td><td>${money(u.cost)}</td><td>${+u.month_spent >= +u.cap ? pill(`${money(u.month_spent)} / ${money(u.cap)}`, 'bad') : `${money(u.month_spent)} / ${money(u.cap)}`}</td><td>${u.disabled ? pill('paused', 'bad') : ''}</td></tr>`).join(''));
+      if (!off) $('#rows').innerHTML = '<tr><td colspan="10" class="empty">No users found.</td></tr>';
       $('#more').hidden = off >= total;
     };
     $('#us').oninput = e => { clearTimeout(t); t = setTimeout(() => { q = e.target.value.trim(); load(true); }, 250); };
@@ -270,21 +350,29 @@ const VIEWS = {
     const { user: u, jobs, counts } = await api('user', { id });
     const st = u.import_state ? 'importing' : u.gmail ? 'connected' : 'not connected';
     m.innerHTML = `<p><a href="#users">← Users</a></p>` + head(u.email || u.name || u.id, `${esc(u.name)} · id <span class="mono">${esc(u.id)}</span> · joined ${dt(u.created_at)}${u.disabled ? ' · ' + pill('paused', 'bad') : ''}`) + `
+      <div class="row" style="margin:-4px 0 16px"><button class="primary" id="viewas">View as user</button><span class="faint">Opens their app in a new tab, read only, for 1 hour. They are not told. Saved under "Admin views".</span></div>
       <div class="tiles">${tile('Last seen', ago(u.last_seen), dt(u.last_seen))}${tile('Days active', num(u.days_active))}${tile('Jobs', num(jobs.filter(j => !j.removed).length), `${jobs.filter(j => j.removed).length} removed`)}
         ${tile('Agent questions', num(counts.questions))}${tile('Emails + events read', num(counts.reads))}${tile('AI cost', money(counts.cost), 'all time')}
+        ${tile('Credits this month', `${money(u.month_spent)} / ${money(u.cap)}`, +u.month_spent >= +u.cap ? 'out of credits' : `AI ${money(u.month_ai)} · job sites ${money(u.month_spent - u.month_ai)}`)}
         ${tile('Gmail', st, u.last_sync ? 'last sync ' + ago(u.last_sync) : '')}${tile('Errors', num(counts.errors))}</div>
       <h2>Edit</h2>
       <div class="card"><div class="form">
         <label>Name<input id="en" value="${esc(u.name)}"></label>
         <label>Auto-close after quiet days<input id="ec" type="number" min="0" max="365" value="${u.close_days}"></label>
+        <label>Monthly credit cap ($)<input id="ecap" type="number" min="0" max="10000" step="0.5" placeholder="5 (default)" value="${u.credit_cap == null ? '' : +u.credit_cap}"></label>
         <label>Account<select id="ed"><option value="0">Active</option><option value="1" ${u.disabled ? 'selected' : ''}>Paused (can't use the app)</option></select></label>
       </div><label>Admin note (only you see this)<textarea id="eo" rows="2">${esc(u.admin_note || '')}</textarea></label>
       <div class="row" style="margin-top:10px"><button class="primary" id="es">Save</button>
         <span class="faint">${live('Instant Gmail updates', u.gmail_watch_exp)} · ${live('Instant Calendar updates', u.cal_exp)} · Time zone ${esc(u.tz)}</span></div></div>
-      <div class="tabs" id="tabs">${[['chats', 'Agent chats'], ['emails', 'Emails read'], ['ai', 'All AI calls'], ['undo', 'Agent changes'], ['logs', 'Logs'], ['jobs', 'Jobs']].map(([k, t], i) => `<button data-k="${k}" class="${i ? '' : 'on'}">${t}</button>`).join('')}</div>
+      <div class="tabs" id="tabs">${[['chats', 'Agent chats'], ['emails', 'Emails read'], ['ai', 'All AI calls'], ['undo', 'Agent changes'], ['logs', 'Logs'], ['jobs', 'Jobs'], ['views', 'Admin views']].map(([k, t], i) => `<button data-k="${k}" class="${i ? '' : 'on'}">${t}</button>`).join('')}</div>
       <div id="tab"></div>`;
+    $('#viewas').onclick = async () => {
+      const w = window.open('about:blank', '_blank'); // open now, so the browser does not block it
+      try { const { url } = await api('view_as', { id: u.id }); if (w) w.location = url; else location.href = url; }
+      catch (e) { if (w) w.close(); toast(e.message, true); }
+    };
     $('#es').onclick = async () => {
-      try { await api('user_update', { id: u.id, name: $('#en').value, close_days: +$('#ec').value, disabled: $('#ed').value === '1', admin_note: $('#eo').value }); toast('Saved'); }
+      try { await api('user_update', { id: u.id, name: $('#en').value, close_days: +$('#ec').value, disabled: $('#ed').value === '1', admin_note: $('#eo').value, credit_cap: $('#ecap').value }); toast('Saved'); }
       catch (e) { toast(e.message, true); }
     };
     let tabDays = 0, tabK = 'chats';
@@ -445,12 +533,20 @@ const VIEWS = {
     };
   },
 
-  /* ---------- Switches ---------- */
-  async flags(m) {
-    const { rows } = await api('flags');
-    m.innerHTML = head('Switches', 'Turn features on or off without a code change, for everyone or for some users (%). A feature must be built to read its switch; the app gets them at sign-in.') + `
+  /* ---------- Features: turn pages and features on/off for users (admins always see all) ---------- */
+  async features(m) {
+    const { features, rows } = await api('flags');
+    const grp = g => features.filter(f => f.group === g).map(featRow).join('');
+    m.innerHTML = head('Features', 'Turn pages and features on or off for users. Off = it disappears from the app and the backend blocks it. You (admin) still see everything, marked "Hidden". Changes reach users within about 30 seconds.') + `
+      ${['Pages', 'Features'].map(g => `<h3 style="margin:18px 0 8px">${g}</h3><div class="tablewrap"><table style="table-layout:fixed"><thead><tr><th style="width:38%">Name</th><th style="width:14%">On</th><th style="width:16%">Users</th><th>Status</th></tr></thead><tbody class="frows">${grp(g)}</tbody></table></div>`).join('')}
+      <h3 style="margin:26px 0 4px">Other switches</h3><p class="dim" style="margin:0 0 8px">For tech tests. A switch only works if the code reads it.</p>
       <div class="tablewrap"><table><thead><tr><th>Name</th><th>On</th><th>Users</th><th>Note</th><th></th></tr></thead><tbody id="rows">
       ${rows.map(f => flagRow(f)).join('')}${flagRow({ key: '', enabled: false, percent: 100, note: '' }, true)}</tbody></table></div>`;
+    m.querySelectorAll('.frows').forEach(tb => tb.onchange = async e => {
+      const tr = e.target.closest('tr'); if (!tr) return;
+      const on = tr.querySelector('[name=on]').checked, p = +tr.querySelector('[name=p]').value;
+      try { await api('flag_save', { key: tr.dataset.key, enabled: on, percent: p, note: '' }); toast(`${tr.dataset.label}: ${on ? (p < 100 ? `on for ${p}%` : 'on') : 'off'}`); route(); } catch (err) { toast(err.message, true); route(); }
+    });
     $('#rows').onclick = async e => {
       const b = e.target.closest('button[data-act]'); if (!b) return;
       const tr = b.closest('tr'), v = s => tr.querySelector(s);
@@ -461,6 +557,7 @@ const VIEWS = {
       } catch (err) { toast(err.message, true); }
     };
   },
+  flags(m) { return VIEWS.features(m); },
 
   /* ---------- Settings ---------- */
   async settings(m) {
@@ -470,7 +567,9 @@ const VIEWS = {
       ${[...rows, { model: '', input: '', output: '', cache_read: '', cache_write: '' }].map(p => `<tr data-m="${esc(p.model)}"><td><input name="model" value="${esc(p.model)}" ${p.model ? 'readonly' : 'placeholder="claude-…"'} style="width:190px"></td>
         ${['input', 'output', 'cache_read', 'cache_write'].map(k => `<td><input name="${k}" type="number" step="any" min="0" value="${esc(p[k])}" style="width:90px"></td>`).join('')}
         <td class="row"><button data-act="save">${p.model ? 'Save' : 'Add'}</button>${p.model ? '<button data-act="del" class="link">Delete</button>' : ''}</td></tr>`).join('')}</tbody></table></div>
+      <div id="devdb"></div>
       <h2>This admin app</h2><div class="card dim">Its own site, same database as the app. Sign in with Google (your JobImp admin account) or the JobImp app password. Settings live in its Vercel project: ADMIN_SSO_SECRET, DATABASE_URL. Logs kept 30 days, AI calls 90 days.</div>`;
+    devDb();
     $('#rows').onclick = async e => {
       const b = e.target.closest('button[data-act]'); if (!b) return;
       const tr = b.closest('tr'), v = k => tr.querySelector(`[name=${k}]`).value;
@@ -482,6 +581,24 @@ const VIEWS = {
     };
   },
 };
+
+/* ---------- dev database copy (dev admin only) ---------- */
+async function devDb() {
+  const box = $('#devdb'); if (!box) return;
+  let d; try { d = await api('dev_db'); } catch (e) { box.innerHTML = `<h2>Dev database</h2><div class="card dim">${esc(e.message)}</div>`; return; }
+  if (!d.show) return;
+  box.innerHTML = `<h2>Dev database</h2><div class="card">` + (d.ready
+    ? `<div class="dim">Dev uses a copy of the live data. Your dev changes stay until you copy again. Last copied: ${esc(dt(d.copied_at))}</div>
+       <div class="row" style="margin-top:12px"><button id="devcopy">Copy live to dev now</button></div>`
+    : `<div class="dim">To turn on the copy button, add NEON_API_KEY to this admin's settings in Google Cloud.</div>`) + `</div>`;
+  const b = $('#devcopy'); if (!b) return;
+  b.onclick = async () => {
+    if (!confirm('Copy live to dev now? All your dev changes will be replaced by live data.')) return;
+    b.disabled = true; b.textContent = 'Copying…';
+    try { await api('dev_db_reset'); toast('Dev now matches live'); setTimeout(devDb, 3000); }
+    catch (e) { toast(e.message, true); b.disabled = false; b.textContent = 'Copy live to dev now'; }
+  };
+}
 
 /* ---------- pieces ---------- */
 function tile(k, v, s, href) { return `<${href ? `a href="${href}"` : 'div'} class="tile"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>${s ? `<div class="s">${esc(s)}</div>` : ''}</${href ? 'a' : 'div'}>`; }
@@ -503,6 +620,7 @@ function itemHtml(k, r) {
     <details><summary class="dim" style="cursor:pointer;margin-top:4px">In / out</summary><div class="grid2"><div class="pre">${esc(r.input || '')}</div><div class="pre">${esc(r.output || r.error || '')}</div></div></details></div>`;
   if (k === 'emails') { const x = r.result || {}; return `<tr><td style="white-space:nowrap">${dt(r.item_at || r.at)}</td><td>${r.src === 'calendar' ? 'Calendar' : 'Email'}</td><td>${esc(r.sender)}</td><td>${esc(r.subject)}</td><td><b>${esc(x.did || '')}</b><div class="faint">${esc(x.why || '')}</div></td></tr>`; }
   if (k === 'logs') return logRow(r);
+  if (k === 'views') return `<tr><td style="white-space:nowrap">${dt(r.at)}</td><td>Opened "View as user"</td><td class="faint mono">${esc(r.ip || '')}</td></tr>`;
   if (k === 'undo') return `<tr><td style="white-space:nowrap">${dt(r.at)}</td><td>${esc(r.ask || '')}</td><td>${esc(r.label)}</td><td>${r.undone ? pill('undone') : ''}</td></tr>`;
   return '';
 }
@@ -584,6 +702,14 @@ function abCard(t, res, live) {
     <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Side</th><th>Users</th><th>Calls</th><th>Avg in tokens</th><th>Avg out tokens</th><th>Avg cost</th><th>Avg time</th><th>Errors</th><th>Avg steps</th></tr></thead>
     <tbody>${['A', 'B'].map(k => `<tr>${row(k).map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     <div class="row" style="margin-top:10px">${running ? `<button data-act="stop" data-id="${t.id}">Stop</button>` : ''}${live[t.agent] === t.b_version_id ? pill('B is live', 'good') : `<button class="primary" data-act="live" data-id="${t.id}">Make B live for everyone</button>`}</div></div>`;
+}
+
+function featRow(f) {
+  const st = !f.enabled ? pill('Off: hidden from users', 'bad') : f.percent < 100 ? pill(`On for ${f.percent}% of users`, 'warn') : pill('On for everyone', 'good');
+  return `<tr data-key="${esc(f.key)}" data-label="${esc(f.label)}"><td><b>${esc(f.label)}</b></td>
+    <td><label class="tg"><input type="checkbox" name="on" ${f.enabled ? 'checked' : ''}><span></span></label></td>
+    <td><select name="p">${[100, 80, 50, 20, 10, 5].map(p => `<option value="${p}" ${+f.percent === p ? 'selected' : ''}>${p}%</option>`).join('')}</select></td>
+    <td>${st}</td></tr>`;
 }
 
 function flagRow(f, isNew) {

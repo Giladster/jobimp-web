@@ -19,6 +19,8 @@ const SCHEMA = `
 alter table users add column if not exists last_seen timestamptz;
 alter table users add column if not exists disabled boolean not null default false;
 alter table users add column if not exists admin_note text;
+alter table users add column if not exists credit_cap numeric;
+create table if not exists spend (run_id text primary key, user_id text, at timestamptz not null default now(), usd numeric);
 create table if not exists user_days (user_id text not null, day date not null, primary key (user_id, day));
 create table if not exists ai_calls (
   id bigserial primary key, at timestamptz not null default now(), user_id text, agent text not null, model text,
@@ -28,6 +30,10 @@ create table if not exists ai_calls (
 );
 create index if not exists ai_calls_at on ai_calls (at desc);
 create index if not exists ai_calls_user on ai_calls (user_id, id desc);
+alter table ai_calls add column if not exists trace jsonb;
+alter table ai_calls add column if not exists rating smallint;
+alter table ai_calls add column if not exists rating_note text;
+alter table ai_calls add column if not exists rated_at timestamptz;
 create table if not exists app_logs (
   id bigserial primary key, at timestamptz not null default now(), level text not null, source text not null,
   user_id text, msg text not null, meta jsonb
@@ -50,13 +56,15 @@ create table if not exists ab_tests (
   id serial primary key, name text not null, agent text not null, b_version_id int not null, percent int not null default 50,
   status text not null default 'running', note text, created_at timestamptz not null default now(), ended_at timestamptz
 );
+create table if not exists admin_views (id bigserial primary key, at timestamptz not null default now(), user_id text not null, ip text);
+create index if not exists admin_views_user on admin_views (user_id, id desc);
 create table if not exists flags (key text primary key, enabled boolean not null default false, percent int not null default 100, note text, updated_at timestamptz not null default now());
 create table if not exists prices (model text primary key, input numeric not null, output numeric not null, cache_read numeric not null, cache_write numeric not null);
 insert into prices values ('claude-opus-5-5', 4, 20, 0.2, 5), ('claude-sonnet-5-5', 2, 10, 0.1, 2.5), ('claude-haiku-5-5', 0.1, 0.5, 0.01, 0.125), ('claude-fable-5-2', 8, 40, 0.2, 10) on conflict do nothing;`;
 
 async function q(text, params) {
   if (!process.env.DATABASE_URL) throw err(503, 'DATABASE_URL is not set in this project yet.');
-  if (!pool) pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3, idleTimeoutMillis: 10000 });
+  if (!pool) { pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3, idleTimeoutMillis: 10000 }); pool.on('error', () => {}); } // a dropped idle connection (e.g. dev copy reset) must not crash the server
   if (!ready) ready = pool.query(SCHEMA).catch(e => { ready = null; throw e; });
   await ready;
   return pool.query(text, params);
@@ -121,4 +129,4 @@ function handle(fn) {
   };
 }
 
-module.exports = { q, err, same, signedIn, setLogin, clearLogin, body, log, handle, readPass, checkAppPassword, SSO };
+module.exports = { MAIN, q, err, same, signedIn, setLogin, clearLogin, body, log, handle, readPass, checkAppPassword, SSO };

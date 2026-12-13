@@ -17,13 +17,18 @@ module.exports = A.handle(async (req, res) => {
       report.push({ user: u.id, renewed: w, updates: n });
     } catch (e) { report.push({ user: u.id, error: e.message }); O.log('error', 'cron', `Daily renew failed: ${e.message}`, null, u.id); }
   }
+  // Reminders: safety net for any timer that did not go off, and timers for ones now within 30 days.
+  report.push({ reminders: await require('./_lib/reminders').catchUp().catch(e => ({ error: e.message })) });
   await q(`delete from ai_log where at < now() - interval '60 days'`).catch(() => {});
   // Privacy: emails that were not about a job leave no trace (older rows from before this rule).
   await q(`delete from ai_log where result->>'did' = 'Skipped: not about a job application'`).catch(() => {});
-  // Admin data: logs 30 days, AI calls 90 days, outside-call counts 1 year.
+  // Admin data: logs 30 days, AI calls 90 days (rated ones are kept for evals), outside-call counts 1 year.
   await q(`delete from app_logs where at < now() - interval '30 days'`).catch(() => {});
-  await q(`delete from ai_calls where at < now() - interval '90 days'`).catch(() => {});
+  await q(`delete from ai_calls where at < now() - interval '90 days' and rating is null`).catch(() => {});
   await q(`delete from api_calls where day < current_date - 365`).catch(() => {});
+  // Job search: jobs not seen for 30 days are deleted.
+  const jobsDeleted = await require('./_lib/search').cleanup().catch(e => { O.log('error', 'cron', `Job cleanup failed: ${e.message}`); return null; });
+  report.push({ jobsDeleted });
   O.log('info', 'cron', `Daily run: ${report.length} users`, { report });
   return res.status(200).json({ ok: true, report });
 });

@@ -10,7 +10,7 @@ function err(status, message) { return Object.assign(new Error(message), { statu
 function getPool() {
   const url = process.env.DATABASE_URL;
   if (!url) throw err(503, 'The database is not connected yet.');
-  if (!pool) pool = new Pool({ connectionString: url, max: 3, idleTimeoutMillis: 10000 });
+  if (!pool) { pool = new Pool({ connectionString: url, max: 3, idleTimeoutMillis: 10000 }); pool.on('error', () => {}); } // a dropped idle connection (e.g. dev copy reset) must not crash the server
   return pool;
 }
 
@@ -63,6 +63,7 @@ alter table jobs add column if not exists link text;
 alter table jobs add column if not exists contact text;
 alter table jobs add column if not exists steps_at timestamptz;
 alter table users add column if not exists steps_v int not null default 1;
+alter table users add column if not exists board_cols jsonb;
 alter table users add column if not exists watch_v int not null default 1;
 create table if not exists ai_log (
   id serial primary key,
@@ -86,6 +87,36 @@ create table if not exists agent_undo (
 create index if not exists agent_undo_user on agent_undo (user_id, id desc);
 alter table agent_undo add column if not exists items jsonb;
 alter table agent_undo add column if not exists ask text;
+alter table users add column if not exists mail_read boolean;
+alter table users add column if not exists alive_at timestamptz;
+create table if not exists reminders (
+  id serial primary key,
+  user_id text not null references users(id) on delete cascade,
+  at timestamptz not null,
+  text text not null,
+  job_id int,
+  by text not null default 'you',
+  status text not null default 'scheduled',
+  task text,
+  base text,
+  seen_at timestamptz,
+  fired_at timestamptz,
+  emailed_at timestamptz,
+  cleared_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists reminders_user on reminders (user_id, status, at);
+create table if not exists mail_text (
+  user_id text not null references users(id) on delete cascade,
+  id text not null,
+  job_id int,
+  at timestamptz,
+  sender text,
+  subject text,
+  body text not null default '',
+  saved_at timestamptz not null default now(),
+  primary key (user_id, id)
+);
 create table if not exists today_items (
   user_id text not null references users(id) on delete cascade,
   key text not null,
@@ -111,6 +142,12 @@ create table if not exists job_threads (
 alter table users add column if not exists last_seen timestamptz;
 alter table users add column if not exists disabled boolean not null default false;
 alter table users add column if not exists admin_note text;
+alter table users add column if not exists credit_cap numeric;
+create table if not exists spend (run_id text primary key, user_id text, at timestamptz not null default now(), usd numeric);
+create index if not exists spend_user on spend (user_id, at);
+-- One Gmail/Calendar catch-up per user at a time (two at once made duplicate jobs)
+alter table users add column if not exists sync_lock timestamptz;
+alter table users add column if not exists sync_again boolean not null default false;
 create table if not exists user_days (user_id text not null, day date not null, primary key (user_id, day));
 create table if not exists ai_calls (
   id bigserial primary key, at timestamptz not null default now(), user_id text, agent text not null, model text,
@@ -120,6 +157,10 @@ create table if not exists ai_calls (
 );
 create index if not exists ai_calls_at on ai_calls (at desc);
 create index if not exists ai_calls_user on ai_calls (user_id, id desc);
+alter table ai_calls add column if not exists trace jsonb;
+alter table ai_calls add column if not exists rating smallint;
+alter table ai_calls add column if not exists rating_note text;
+alter table ai_calls add column if not exists rated_at timestamptz;
 create table if not exists app_logs (
   id bigserial primary key, at timestamptz not null default now(), level text not null, source text not null,
   user_id text, msg text not null, meta jsonb

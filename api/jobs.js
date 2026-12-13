@@ -8,13 +8,15 @@ const { hasKey } = require('./_lib/ai');
 const ST = require('./_lib/steps');
 
 const STATUSES = ['saved', 'applied', 'interview', 'offer', 'closed'];
-const STEP_T = ['applied', 'hr', 'test', 'present', 'manager', 'references', 'offer', '-'];
+const STEP_T = ['applied', 'hr', 'test', 'present', 'manager', 'final', 'references', 'offer', '-'];
+// A step is a usual one or a short custom name (LeetCode, Group dynamics...).
+const okStep = t => typeof t === 'string' && (STEP_T.includes(t) || /^[\p{L}\p{N}][\p{L}\p{N} &/+.'-]{0,29}$/u.test(t));
 const cleanLink = s => { s = String(s || '').trim().slice(0, 500); return /^https?:\/\/[^\s]+$/i.test(s) ? s : ''; };
 const cleanContact = s => { s = String(s || '').trim().toLowerCase().replace(/^@/, '').slice(0, 120); return /^([^\s@]+@)?[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(s) ? s : ''; };
 const out = j => ({ id: j.id, co: j.co, role: j.role, src: j.src, status: j.status, applied: j.applied ? iso(j.applied) : null, firstReply: j.first_reply ? iso(j.first_reply) : null, next: j.next_raw, tl: j.tl, link: j.link || '', contact: j.contact || '' });
 function iso(d) { if (typeof d === 'string') return d.slice(0, 10); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 const cleanTl = tl => Array.isArray(tl) ? tl.slice(0, 60).filter(e => Array.isArray(e) && typeof e[0] === 'string' && typeof e[1] === 'string')
-  .map(e => { const x = [e[0].slice(0, 20), e[1].slice(0, 120)]; if (e[2] && typeof e[2] === 'object') { const m = { s: String(e[2].s || '').slice(0, 20), id: String(e[2].id || '').slice(0, 200) }; if (+e[2].f > 0) m.f = Math.min(99, +e[2].f); if (STEP_T.includes(e[2].t)) m.t = e[2].t; if (/^\d{4}-\d{2}-\d{2}$/.test(e[2].d)) m.d = e[2].d; if (e[2].u) m.u = 1; x.push(m); } return x; }) : null;
+  .map(e => { const x = [e[0].slice(0, 20), e[1].slice(0, 120)]; if (e[2] && typeof e[2] === 'object') { const m = { s: String(e[2].s || '').slice(0, 20), id: String(e[2].id || '').slice(0, 200) }; if (+e[2].f > 0) m.f = Math.min(99, +e[2].f); if (okStep(e[2].t)) m.t = e[2].t; if (/^\d{4}-\d{2}-\d{2}$/.test(e[2].d)) m.d = e[2].d; if (e[2].u) m.u = 1; x.push(m); } return x; }) : null;
 
 async function hasBackup(uid) { const { rows } = await q('select 1 from jobs_backup where user_id=$1 limit 1', [uid]); return !!rows[0]; }
 
@@ -42,8 +44,10 @@ async function version(uid) {
 module.exports = A.handle(async (req, res) => {
   const user = await A.requireUser(req);
   if (req.method === 'GET') {
+    // Admin "view as user": show what is saved, run nothing that changes the user's data or uses AI.
+    const ro = !!A.readView(req);
     // Catch up with Gmail and Calendar when the app asks (at most every 2 minutes).
-    if (req.query?.fresh && user.refresh_enc && !user.import_state && (!user.last_sync || Date.now() - new Date(user.last_sync) > 120e3)) {
+    if (!ro && req.query?.fresh && user.refresh_enc && !user.import_state && (!user.last_sync || Date.now() - new Date(user.last_sync) > 120e3)) {
       try { await S.catchUp(user); } catch (e) { console.error('catch up failed', e.message); require('./_lib/obs').log('error', 'sync', `Gmail/Calendar catch up failed: ${e.message}`); }
     }
     // One email (read only), shown when you tap a timeline step.
@@ -70,31 +74,33 @@ module.exports = A.handle(async (req, res) => {
       const { rows: c } = await q('select count(*)::int as n from ai_log where user_id=$1', [user.id]);
       return res.status(200).json({ log: rows, total: c[0].n });
     }
-    // One time: Claude orders every job's steps again (the Presentation step is new).
-    if (user.steps_v < 2) { await q('update jobs set steps_at=null where user_id=$1', [user.id]); await q('update users set steps_v=2 where id=$1', [user.id]); user.steps_v = 2; }
-    // A rejection always wins over "no news", for old and new jobs alike.
-    try { await S.rejectWins(user); } catch (e) { console.error('reject rule failed', e.message); }
-    try { await S.autoClose(user); } catch (e) { console.error('auto close failed', e.message); }
-    // Older Gmail pings covered the Inbox only: switch them to Inbox + Sent once.
-    if (user.refresh_enc && user.watch_v < 2) {
-      try { await S.startWatches(user, user.push_base || G.baseUrl(req)); } catch (e) { console.error('watch upgrade failed', e.message); }
-      await q('update users set watch_v=2 where id=$1', [user.id]); // try once; the daily renewal covers a failure
-    }
-    // One time: a job the company already answered (an HR call, test, interview...) is In process, not Applied.
-    if (user.reread_v === 3 && !user.import_state) {
-      await q(`update jobs set status='interview', updated_at=now() where user_id=$1 and status='applied' and exists (select 1 from jsonb_array_elements(tl) e where e->2->>'t' in ('hr','test','present','manager','references','offer'))`, [user.id]);
-      await q('update users set reread_v=4 where id=$1', [user.id]); user.reread_v = 4;
-    }
-    // Lists read with the older rules: re-read Gmail once with the new privacy rules (old list kept in jobs_backup).
-    if (user.refresh_enc && user.reread_v < 3 && !user.import_state && hasKey()) {
-      await q('update users set reread_v=3 where id=$1', [user.id]);
-      await S.rebuild(user, 180); user.import_state = {};
+    if (!ro) {
+      // Once per rules change: Claude re-reads every job's steps (v3: Final HR and custom steps like LeetCode). Steps you edited stay.
+      if (user.steps_v < 3) { await q('update jobs set steps_at=null where user_id=$1', [user.id]); await q('update users set steps_v=3 where id=$1', [user.id]); user.steps_v = 3; }
+      // A rejection always wins over "no news", for old and new jobs alike.
+      try { await S.rejectWins(user); } catch (e) { console.error('reject rule failed', e.message); }
+      try { await S.autoClose(user); } catch (e) { console.error('auto close failed', e.message); }
+      // Older Gmail pings covered the Inbox only: switch them to Inbox + Sent once.
+      if (user.refresh_enc && user.watch_v < 2) {
+        try { await S.startWatches(user, user.push_base || G.baseUrl(req)); } catch (e) { console.error('watch upgrade failed', e.message); }
+        await q('update users set watch_v=2 where id=$1', [user.id]); // try once; the daily renewal covers a failure
+      }
+      // One time: a job the company already answered (an HR call, test, interview...) is In process, not Applied.
+      if (user.reread_v === 3 && !user.import_state) {
+        await q(`update jobs set status='interview', updated_at=now() where user_id=$1 and status='applied' and exists (select 1 from jsonb_array_elements(tl) e where coalesce(e->2->>'t','') not in ('','-','applied'))`, [user.id]);
+        await q('update users set reread_v=4 where id=$1', [user.id]); user.reread_v = 4;
+      }
+      // Lists read with the older rules: re-read Gmail once with the new privacy rules (old list kept in jobs_backup).
+      if (user.refresh_enc && user.reread_v < 3 && !user.import_state && hasKey()) {
+        await q('update users set reread_v=3 where id=$1', [user.id]);
+        await S.rebuild(user, 180); user.import_state = {};
+      }
     }
     const v = await version(user.id);
     if (req.query?.v && req.query.v === v) return res.status(200).json({ same: true, v });
     const { rows } = await q('select * from jobs where user_id=$1 and not removed order by updated_at desc, id', [user.id]);
     return res.status(200).json({
-      v, name: user.name, jobs: rows.map(out), settings: { closeDays: user.close_days, backup: await hasBackup(user.id) },
+      v, name: user.name, jobs: rows.map(out), settings: { closeDays: user.close_days, cols: user.board_cols || null, backup: await hasBackup(user.id) },
       google: { available: G.configured(), connected: !!user.refresh_enc, email: user.google_email, lastSync: user.last_sync, importing: !!user.import_state, ai: hasKey() },
       stepsLeft: user.import_state ? 0 : await ST.stepsLeft(user),
     });
@@ -118,7 +124,7 @@ module.exports = A.handle(async (req, res) => {
     const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const lab = `${MON[+day.slice(5, 7) - 1]} ${+day.slice(8, 10)}`;
     const tl = [[lab, 'Added by you', { s: 'you', id: '' }]];
-    if (b.status === 'interview' && STEP_T.includes(b.step) && b.step !== '-') tl.unshift([lab, String(b.stepText || '').slice(0, 60) || 'Step', { s: 'you', id: '', t: b.step }]);
+    if (b.status === 'interview' && okStep(b.step) && b.step !== '-') tl.unshift([lab, String(b.stepText || '').slice(0, 60) || 'Step', { s: 'you', id: '', t: b.step }]);
     const { rows } = await q(`insert into jobs (user_id, co, role, src, status, applied, link, contact, tl) values ($1,$2,$3,'Manual',$4,$5,$6,$7,$8) returning id`,
       [user.id, co, role, b.status, b.status === 'saved' ? null : day, cleanLink(b.link) || null, cleanContact(b.contact) || null, JSON.stringify(tl)]);
     return res.status(200).json({ ok: true, id: rows[0].id, v: await version(user.id) });
@@ -181,6 +187,13 @@ module.exports = A.handle(async (req, res) => {
   if (b.op === 'tz') {
     if (typeof b.tz === 'string' && b.tz.length < 60) { try { new Intl.DateTimeFormat('en', { timeZone: b.tz }); await q('update users set tz=$2 where id=$1', [user.id, b.tz]); } catch {} }
     return res.status(200).json({ ok: true });
+  }
+  if (b.op === 'cols') {
+    // Your step columns on the board: their order, the ones you removed and the ones you added.
+    const list = a => Array.isArray(a) ? [...new Set(a.filter(okStep))].slice(0, 40) : [];
+    const cols = { order: list(b.cols?.order), hidden: list(b.cols?.hidden), added: list(b.cols?.added) };
+    await q('update users set board_cols=$2 where id=$1', [user.id, JSON.stringify(cols)]);
+    return res.status(200).json({ ok: true, cols });
   }
   if (b.op === 'settings') {
     const d = Math.round(+b.closeDays);
