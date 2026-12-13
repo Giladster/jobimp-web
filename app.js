@@ -779,6 +779,49 @@ document.addEventListener('click',e=>{
   const y=e.target.closest('[data-mailyes],[data-mailno]');if(!y)return;y.parentElement.remove();
   if(y.dataset.mailyes!==undefined)setMail(true,scope);
   else api('/api/agent',{op:'mailread',on:false}).then(d=>{MAILR=d.on;renderABar();say(scope,agentFmt('OK. You can turn it on anytime with the switch next to Agent.'))}).catch(()=>{})});
+/* Reminders: set by you (Settings) or by the Agent when you ask. They go off on the dot while the app is open
+   (chat, a pop-up card and Today), or by email when it is closed. Delivering them uses no AI. */
+let REMS=[],remT=null,remKey='';const REM_SHOWN=new Set(),REM_WAIT=[];
+const IC_REM='<path d="M12 8v4l2.5 2.5"/><circle cx="12" cy="13" r="7.5"/><path d="M4.5 5.5l3-2.5M19.5 5.5l-3-2.5"/>';
+const remWhen=r=>new Date(r.at).toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+const remJob=r=>r.job&&jobs.some(j=>j.id===r.job)?`<a href="#" class="alink" data-alink="job:${r.job}">${esc(r.co||'the job')}</a>`:'';
+async function loadRems(alive){if(!REAL)return;try{const d=await api('/api/reminders',{op:alive?'alive':'list'});setRems(d.reminders)}catch{}}
+function setRems(list){REMS=list||[];planRem();
+  REMS.filter(r=>r.status==='due'&&!r.seen&&!REM_SHOWN.has(r.id)).forEach(r=>remFire(r));
+  const k=JSON.stringify(REMS.map(r=>[r.id,r.at,r.text,r.status]));if(k!==remKey){remKey=k;if(view==='today'||view==='settings'){const keep=$('#main').scrollTop;render();$('#main').scrollTop=keep}}}
+// One timer for the next reminder; it goes off on the dot.
+function planRem(){clearTimeout(remT);const nx=REMS.filter(r=>r.status==='scheduled').sort((a,b)=>new Date(a.at)-new Date(b.at))[0];if(!nx)return;
+  const ms=new Date(nx.at)-Date.now();if(ms<=0){remFire(nx);planRem();return}remT=setTimeout(planRem,Math.min(ms,6*3600e3))}
+function remFire(r){r.status='due';if(REM_SHOWN.has(r.id))return;if(document.hidden){if(!REM_WAIT.includes(r))REM_WAIT.push(r);return}
+  REM_SHOWN.add(r.id);api('/api/reminders',{op:'seen',id:r.id}).catch(()=>{});
+  const job=remJob(r),txt=`Reminder: ${r.text}`;(hist.main||(hist.main=[])).push({role:'assistant',content:txt});
+  say('main',`<div class="remcard"><div class="remh"><span class="rring">${I(IC_REM)}</span>Reminder · ${esc(remWhen(r))}</div><div class="remt">${esc(r.text)}</div>${job?`<div class="t2">${job}</div>`:''}</div>`,null,`<div class="acts"><button class="act" data-remclr="${r.id}">Clear</button></div>`);
+  remPop(r);if(view==='today'){const keep=$('#main').scrollTop;render();$('#main').scrollTop=keep}}
+function remPop(r){$('#rempop')?.remove();const el=document.createElement('div');el.id='rempop';el.className='rempop';
+  el.innerHTML=`<span class="rring">${I(IC_REM)}</span><div class="txt"><div class="t3">Reminder · ${esc(remWhen(r))}</div><div class="t1">${esc(r.text)}</div>${remJob(r)?`<div class="t2">${remJob(r)}</div>`:''}</div><button class="act" data-remclr="${r.id}">Clear</button><button class="xclr" data-rempopx aria-label="Close">${I('<path d="M6 6l12 12M18 6L6 18"/>')}</button>`;
+  document.body.appendChild(el)}
+function remToday(){if(!REAL)return'';const due=REMS.filter(r=>r.status==='due'),up=REMS.filter(r=>r.status==='scheduled').slice(0,3);if(!due.length&&!up.length)return'';
+  return `<section class="tw-card"><div class="twl"><span>Reminders</span><button class="link" data-alink="page:reminders">All reminders</button></div><div class="list">`+
+    due.map(r=>`<div class="remrow due"><span class="rring">${I(IC_REM)}</span><div class="txt"><div class="t1">${esc(r.text)}</div><div class="t2">${esc(remWhen(r))}${remJob(r)?' · '+remJob(r):''}</div></div><button class="tbtn p" data-remclr="${r.id}">Clear</button></div>`).join('')+
+    up.map(r=>`<div class="remrow"><span class="rdot">${I(IC_REM)}</span><div class="txt"><div class="t1">${esc(r.text)}</div><div class="t2">${esc(remWhen(r))}${remJob(r)?' · '+remJob(r):''}</div></div></div>`).join('')+`</div></section>`}
+function remSettings(){
+  const rows=REMS.map(r=>`<div class="remset${r.status==='due'?' due':''}"><div class="txt"><div class="t1">${esc(r.text)}</div><div class="t2">${r.status==='due'?'Went off ':''}${esc(remWhen(r))}${remJob(r)?' · '+remJob(r):''}${r.by==='agent'?' · set by the Agent':''}</div></div>
+    ${r.status==='due'?`<button class="link" data-remclr="${r.id}">Clear</button>`:`<button class="link" data-remcancel="${r.id}">Cancel</button>`}</div>`).join('')||'<div class="t2 logpad">No reminders yet. Add one here, or ask the Agent, like "remind me Monday at 9 AM to follow up".</div>';
+  const t=new Date(Date.now()+3600e3);t.setMinutes(0,0,0);const dv=new Date(t-t.getTimezoneOffset()*60e3).toISOString().slice(0,16);
+  return `<div class="remadd"><input id="remText" maxlength="200" placeholder="Remind me to…"><input id="remAt" type="datetime-local" value="${dv}"><button class="pbtn sm" id="remAdd">Add</button></div><div id="remList">${rows}</div>`}
+async function remDo(op,id,extra){try{const d=await api('/api/reminders',{op,id,...(extra||{})});setRems(d.reminders);remKey='';const keep=$('#main').scrollTop;if(view==='today'||view==='settings')render();$('#main').scrollTop=keep;return true}
+  catch(x){if(x.status!==402)toast(x.message||'Could not do that. Try again.');return false}}
+document.addEventListener('click',async e=>{
+  const c=e.target.closest('[data-remclr]');if(c){const id=+c.dataset.remclr;document.querySelectorAll(`[data-remclr="${id}"]`).forEach(b=>{if(b.closest('.msg'))b.parentElement.remove()});if($('#rempop')?.querySelector(`[data-remclr="${id}"]`))$('#rempop').remove();if(await remDo('clear',id))toast('Reminder cleared');return}
+  if(e.target.closest('[data-rempopx]')){const p=$('#rempop');p.classList.add('out');setTimeout(()=>p.remove(),250);return}
+  const x=e.target.closest('[data-remcancel]');if(x){if(await remDo('cancel',+x.dataset.remcancel))toast('Reminder cancelled');return}
+  if(e.target.closest('#remAdd')){const text=$('#remText').value.trim(),at=$('#remAt').value;if(!text){$('#remText').focus();return}if(!at)return;
+    if(await remDo('add',null,{text,local:at.replace('T',' ')}))toast('Reminder set for '+new Date(at).toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}
+});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='remText')$('#remAdd')?.click()});
+// The open app says "I'm here" every 30 seconds, so reminders are not also emailed.
+setInterval(()=>{if(REAL&&!document.hidden&&$('#login').hidden)loadRems(true)},30e3);
+document.addEventListener('visibilitychange',()=>{if(document.hidden||!REAL)return;loadRems(true);const w=REM_WAIT.splice(0);w.forEach(r=>{r.status='scheduled';remFire(r)})});
 function modePill(){return REAL?`<button class="amode" data-amode data-tip="${amode()==='plan'?'Ask first: the Agent shows its plan before changing anything. Click for Auto':'Auto: the Agent just does what you ask. Click for Ask first'}">${amode()==='plan'?'Ask first':'Auto'}</button>`:''}
 function aIcons(){return `<div class="aicons"><button class="colb" data-aclear title="Clear chat" aria-label="Clear chat"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"/></svg></button><button class="colb" id="rTog" data-rtog title="Collapse the Agent" aria-label="Collapse the Agent"><svg class="i" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>`}
 /* hover labels: a small dark note that fades in over icon buttons */
@@ -838,6 +881,7 @@ async function openALink(u){
   if(k==='mailon'){offerMail(scope,true);return}
   const narrow=matchMedia('(max-width:1240px)').matches;
   if(k==='job'){const j=jobs.find(x=>x.id===+a);if(!j){toast('That job is not in My jobs.');return}curJob=j;show('job',true);if(narrow)openAgentMobile(false);setTimeout(()=>flashRecent(j.id),80);return}
+  if(k==='page'&&a==='reminders'){show('settings',true);if(narrow)openAgentMobile(false);setTimeout(()=>{const el=$('#remSec');if(el){el.scrollIntoView({block:'start',behavior:'smooth'});flash($('#remList'))}},80);return}
   if(k==='page'){const v={found:'alerts',myjobs:'jobs',interviews:'interview'}[a]||a;if(!['today','alerts','jobs','interview','stats','settings'].includes(v))return;show(v,true);if(narrow)openAgentMobile(false);setTimeout(()=>flashRecent(v),80);return}
   if(k==='point'){const el=document.querySelector(`[data-aref="${+a}"]`);if(!el){toast('That is no longer on the screen.');return}if(narrow)openAgentMobile(false);glow(el);return}
   if(k==='step'){const j=jobs.find(x=>x.id===+a),t0=j&&(j.tl0||j.tl)[+b];if(!t0){toast('Could not find that step.');return}openStep(j,null,t0);return}
@@ -1091,6 +1135,7 @@ function renderTodayReal(){
   const soon=cd?jobs.filter(j=>(j.status==='applied'||j.status==='interview')&&!j.next&&j.tl[0]&&(()=>{const d=tlDate(j.tl[0][0]);if(!d)return false;const n=Math.round((TODAY-d)/DAY);return n>=cd-2&&n<cd})()).length:0;
   $('#page').innerHTML=`<div class="hero"><div class="d">${TODAY.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}${bellHtml(notes)}</div><h2>Hi, ${esc(first)}.</h2></div>
   <div class="tdash">
+  ${remToday()}
   <section class="tw-card"><div class="twl"><span>This week</span></div>${week}</section>
   <div class="tw-two">
     <section class="tw-card"><div class="twl"><span>Needs attention${attsT.length?` · ${attsT.length}`:''}</span>${attsT.length>3?`<button class="link" data-attall>${ATT_ALL?'Show less':'See all '+attsT.length}</button>`:''}</div><div class="list" data-sec="att">${attH}</div></section>
@@ -1221,7 +1266,7 @@ async function openReal(){
   try{api('/api/jobs',{op:'tz',tz:Intl.DateTimeFormat().resolvedOptions().timeZone})}catch{}
   loadCleared();
   if(GOOGLE.importing&&GOOGLE.ai!==false)runImport();else{linkOldMail();orderSteps()}
-  loadMail();
+  loadMail();loadRems(true);
 }
 $('#login').addEventListener('click',async e=>{
   if(e.target.closest('[data-acc="demo"]')){if($('#rem').checked)store.set('jobimp-account','demo');loadDemo();startApp();return}
@@ -1399,6 +1444,7 @@ function renderSettings(){
     <div class="lbl" style="margin-top:0">Auto-close</div>
     <div class="setrow">Move a job to Closed after <input id="closeDays" type="number" min="0" max="365" value="${d}"> days with no news.<button class="pbtn" id="saveClose">Save</button></div>
     <div class="foot" style="margin-top:6px">Counts from the last email, interview or move. 0 means never.</div>
+    ${REAL?`<div class="lbl" id="remSec">Reminders</div>${remSettings()}`:''}
     ${REAL?`<div class="lbl">Credits</div><div id="credits"><div class="t2">Loading…</div></div>`:''}
     ${REAL?`<div class="lbl">Agent</div>
       <div class="logh"><div class="t2">Show a small pop-up when the Agent changes something on another page.</div>

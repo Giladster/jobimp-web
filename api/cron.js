@@ -17,6 +17,8 @@ module.exports = A.handle(async (req, res) => {
       report.push({ user: u.id, renewed: w, updates: n });
     } catch (e) { report.push({ user: u.id, error: e.message }); O.log('error', 'cron', `Daily renew failed: ${e.message}`, null, u.id); }
   }
+  // Reminders: safety net for any timer that did not go off, and timers for ones now within 30 days.
+  report.push({ reminders: await require('./_lib/reminders').catchUp().catch(e => ({ error: e.message })) });
   await q(`delete from ai_log where at < now() - interval '60 days'`).catch(() => {});
   // Privacy: emails that were not about a job leave no trace (older rows from before this rule).
   await q(`delete from ai_log where result->>'did' = 'Skipped: not about a job application'`).catch(() => {});

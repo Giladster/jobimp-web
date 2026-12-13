@@ -88,6 +88,24 @@ create index if not exists agent_undo_user on agent_undo (user_id, id desc);
 alter table agent_undo add column if not exists items jsonb;
 alter table agent_undo add column if not exists ask text;
 alter table users add column if not exists mail_read boolean;
+alter table users add column if not exists alive_at timestamptz;
+create table if not exists reminders (
+  id serial primary key,
+  user_id text not null references users(id) on delete cascade,
+  at timestamptz not null,
+  text text not null,
+  job_id int,
+  by text not null default 'you',
+  status text not null default 'scheduled',
+  task text,
+  base text,
+  seen_at timestamptz,
+  fired_at timestamptz,
+  emailed_at timestamptz,
+  cleared_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists reminders_user on reminders (user_id, status, at);
 create table if not exists mail_text (
   user_id text not null references users(id) on delete cascade,
   id text not null,
