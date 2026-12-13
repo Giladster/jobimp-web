@@ -21,6 +21,7 @@ module.exports = A.handle(async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST' });
   const b = await A.body(req);
   if (b.logout) { A.clearSession(res); return res.status(200).json({ ok: true }); }
+  if (b.deleteAccount) return deleteAccount(req, res, b);
   const want = process.env.JOBIMP_GILAD_PASSWORD;
   if (!want) return res.status(503).json({ error: 'This account is not set up yet.' });
   const token = typeof b.token === 'string' ? b.token : '';
@@ -34,3 +35,23 @@ module.exports = A.handle(async (req, res) => {
   // Backup "remember me" key kept in the browser, so a server key change never signs you out.
   return res.status(200).json({ ok: true, token: remember ? A.legacyToken(want) : undefined });
 });
+
+// Delete account (Gilad, 2026-12-13): the signed-in user deletes everything about them. Never works in admin "view as".
+const USER_TABLES = ['jobs', 'seen', 'ai_log', 'agent_undo', 'reminders', 'mail_text', 'today_items', 'jobs_backup', 'job_threads',
+  'searches', 'listing_actions', 'saved_searches', 'ai_calls', 'app_logs', 'api_calls', 'spend', 'user_days', 'admin_views'];
+async function deleteAccount(req, res, b) {
+  if (A.readView(req)) return res.status(403).json({ error: 'Not allowed while viewing as a user.' });
+  const uid = A.realUser(req);
+  if (!uid) return res.status(401).json({ error: 'Please sign in.' });
+  if (b.confirm !== 'DELETE') return res.status(400).json({ error: 'Type DELETE to confirm.' });
+  const { rows } = await q('select refresh_enc from users where id=$1', [uid]);
+  // Remove JobImp's access to the user's Google account (also stops Gmail/Calendar push). Best effort.
+  if (rows[0]?.refresh_enc) {
+    try { await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: A.decrypt(rows[0].refresh_enc) }) }); } catch {}
+  }
+  for (const t of USER_TABLES) { try { await q(`delete from ${t} where user_id=$1`, [uid]); } catch {} }
+  await q('delete from users where id=$1', [uid]);
+  A.clearSession(res);
+  O.log('info', 'login', 'User deleted their account');
+  return res.status(200).json({ ok: true });
+}
