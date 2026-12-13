@@ -44,8 +44,10 @@ async function version(uid) {
 module.exports = A.handle(async (req, res) => {
   const user = await A.requireUser(req);
   if (req.method === 'GET') {
+    // Admin "view as user": show what is saved, run nothing that changes the user's data or uses AI.
+    const ro = !!A.readView(req);
     // Catch up with Gmail and Calendar when the app asks (at most every 2 minutes).
-    if (req.query?.fresh && user.refresh_enc && !user.import_state && (!user.last_sync || Date.now() - new Date(user.last_sync) > 120e3)) {
+    if (!ro && req.query?.fresh && user.refresh_enc && !user.import_state && (!user.last_sync || Date.now() - new Date(user.last_sync) > 120e3)) {
       try { await S.catchUp(user); } catch (e) { console.error('catch up failed', e.message); require('./_lib/obs').log('error', 'sync', `Gmail/Calendar catch up failed: ${e.message}`); }
     }
     // One email (read only), shown when you tap a timeline step.
@@ -72,25 +74,27 @@ module.exports = A.handle(async (req, res) => {
       const { rows: c } = await q('select count(*)::int as n from ai_log where user_id=$1', [user.id]);
       return res.status(200).json({ log: rows, total: c[0].n });
     }
-    // Once per rules change: Claude re-reads every job's steps (v3: Final HR and custom steps like LeetCode). Steps you edited stay.
-    if (user.steps_v < 3) { await q('update jobs set steps_at=null where user_id=$1', [user.id]); await q('update users set steps_v=3 where id=$1', [user.id]); user.steps_v = 3; }
-    // A rejection always wins over "no news", for old and new jobs alike.
-    try { await S.rejectWins(user); } catch (e) { console.error('reject rule failed', e.message); }
-    try { await S.autoClose(user); } catch (e) { console.error('auto close failed', e.message); }
-    // Older Gmail pings covered the Inbox only: switch them to Inbox + Sent once.
-    if (user.refresh_enc && user.watch_v < 2) {
-      try { await S.startWatches(user, user.push_base || G.baseUrl(req)); } catch (e) { console.error('watch upgrade failed', e.message); }
-      await q('update users set watch_v=2 where id=$1', [user.id]); // try once; the daily renewal covers a failure
-    }
-    // One time: a job the company already answered (an HR call, test, interview...) is In process, not Applied.
-    if (user.reread_v === 3 && !user.import_state) {
-      await q(`update jobs set status='interview', updated_at=now() where user_id=$1 and status='applied' and exists (select 1 from jsonb_array_elements(tl) e where coalesce(e->2->>'t','') not in ('','-','applied'))`, [user.id]);
-      await q('update users set reread_v=4 where id=$1', [user.id]); user.reread_v = 4;
-    }
-    // Lists read with the older rules: re-read Gmail once with the new privacy rules (old list kept in jobs_backup).
-    if (user.refresh_enc && user.reread_v < 3 && !user.import_state && hasKey()) {
-      await q('update users set reread_v=3 where id=$1', [user.id]);
-      await S.rebuild(user, 180); user.import_state = {};
+    if (!ro) {
+      // Once per rules change: Claude re-reads every job's steps (v3: Final HR and custom steps like LeetCode). Steps you edited stay.
+      if (user.steps_v < 3) { await q('update jobs set steps_at=null where user_id=$1', [user.id]); await q('update users set steps_v=3 where id=$1', [user.id]); user.steps_v = 3; }
+      // A rejection always wins over "no news", for old and new jobs alike.
+      try { await S.rejectWins(user); } catch (e) { console.error('reject rule failed', e.message); }
+      try { await S.autoClose(user); } catch (e) { console.error('auto close failed', e.message); }
+      // Older Gmail pings covered the Inbox only: switch them to Inbox + Sent once.
+      if (user.refresh_enc && user.watch_v < 2) {
+        try { await S.startWatches(user, user.push_base || G.baseUrl(req)); } catch (e) { console.error('watch upgrade failed', e.message); }
+        await q('update users set watch_v=2 where id=$1', [user.id]); // try once; the daily renewal covers a failure
+      }
+      // One time: a job the company already answered (an HR call, test, interview...) is In process, not Applied.
+      if (user.reread_v === 3 && !user.import_state) {
+        await q(`update jobs set status='interview', updated_at=now() where user_id=$1 and status='applied' and exists (select 1 from jsonb_array_elements(tl) e where coalesce(e->2->>'t','') not in ('','-','applied'))`, [user.id]);
+        await q('update users set reread_v=4 where id=$1', [user.id]); user.reread_v = 4;
+      }
+      // Lists read with the older rules: re-read Gmail once with the new privacy rules (old list kept in jobs_backup).
+      if (user.refresh_enc && user.reread_v < 3 && !user.import_state && hasKey()) {
+        await q('update users set reread_v=3 where id=$1', [user.id]);
+        await S.rebuild(user, 180); user.import_state = {};
+      }
     }
     const v = await version(user.id);
     if (req.query?.v && req.query.v === v) return res.status(200).json({ same: true, v });

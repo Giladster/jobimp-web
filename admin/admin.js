@@ -307,7 +307,7 @@ const VIEWS = {
   async users(m) {
     m.innerHTML = head('Users', 'Search by email, name or id. Tap a user to see their chats, emails read, logs and jobs.') + `
       <div class="row" style="margin-bottom:12px"><input id="us" class="grow" placeholder="Search email or name…" style="max-width:360px"><span class="dim" id="ut"></span></div>
-      <div class="tablewrap"><table><thead><tr><th>Email</th><th>Name</th><th>Joined</th><th>Last seen</th><th>Gmail</th><th>Jobs</th><th>Agent questions</th><th>AI cost</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+      <div class="tablewrap"><table><thead><tr><th>Email</th><th>Name</th><th>Joined</th><th>Last seen</th><th>Gmail</th><th>Jobs</th><th>Agent questions</th><th>AI cost</th><th>This month / cap</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
       <div style="margin-top:12px"><button id="more" hidden>Load more</button></div>`;
     let off = 0, q = '', t = null;
     const load = async reset => {
@@ -315,8 +315,8 @@ const VIEWS = {
       const { rows, total } = await api('users', { search: q, offset: off, limit: 50 });
       off += rows.length; $('#ut').textContent = `${num(total)} users`;
       $('#rows').insertAdjacentHTML('beforeend', rows.map(u => `<tr class="click" onclick="location.hash='user/${encodeURIComponent(u.id)}'"><td>${esc(u.email || '–')}</td><td>${esc(u.name)}</td><td>${day(u.created_at)}</td><td>${ago(u.last_seen)}</td>
-        <td>${u.gmail ? pill('connected', 'good') : pill('no')}</td><td>${num(u.jobs)}</td><td>${num(u.questions)}</td><td>${money(u.cost)}</td><td>${u.disabled ? pill('paused', 'bad') : ''}</td></tr>`).join(''));
-      if (!off) $('#rows').innerHTML = '<tr><td colspan="9" class="empty">No users found.</td></tr>';
+        <td>${u.gmail ? pill('connected', 'good') : pill('no')}</td><td>${num(u.jobs)}</td><td>${num(u.questions)}</td><td>${money(u.cost)}</td><td>${+u.month_spent >= +u.cap ? pill(`${money(u.month_spent)} / ${money(u.cap)}`, 'bad') : `${money(u.month_spent)} / ${money(u.cap)}`}</td><td>${u.disabled ? pill('paused', 'bad') : ''}</td></tr>`).join(''));
+      if (!off) $('#rows').innerHTML = '<tr><td colspan="10" class="empty">No users found.</td></tr>';
       $('#more').hidden = off >= total;
     };
     $('#us').oninput = e => { clearTimeout(t); t = setTimeout(() => { q = e.target.value.trim(); load(true); }, 250); };
@@ -350,21 +350,29 @@ const VIEWS = {
     const { user: u, jobs, counts } = await api('user', { id });
     const st = u.import_state ? 'importing' : u.gmail ? 'connected' : 'not connected';
     m.innerHTML = `<p><a href="#users">← Users</a></p>` + head(u.email || u.name || u.id, `${esc(u.name)} · id <span class="mono">${esc(u.id)}</span> · joined ${dt(u.created_at)}${u.disabled ? ' · ' + pill('paused', 'bad') : ''}`) + `
+      <div class="row" style="margin:-4px 0 16px"><button class="primary" id="viewas">View as user</button><span class="faint">Opens their app in a new tab, read only, for 1 hour. They are not told. Saved under "Admin views".</span></div>
       <div class="tiles">${tile('Last seen', ago(u.last_seen), dt(u.last_seen))}${tile('Days active', num(u.days_active))}${tile('Jobs', num(jobs.filter(j => !j.removed).length), `${jobs.filter(j => j.removed).length} removed`)}
         ${tile('Agent questions', num(counts.questions))}${tile('Emails + events read', num(counts.reads))}${tile('AI cost', money(counts.cost), 'all time')}
+        ${tile('Credits this month', `${money(u.month_spent)} / ${money(u.cap)}`, +u.month_spent >= +u.cap ? 'out of credits' : `AI ${money(u.month_ai)} · job sites ${money(u.month_spent - u.month_ai)}`)}
         ${tile('Gmail', st, u.last_sync ? 'last sync ' + ago(u.last_sync) : '')}${tile('Errors', num(counts.errors))}</div>
       <h2>Edit</h2>
       <div class="card"><div class="form">
         <label>Name<input id="en" value="${esc(u.name)}"></label>
         <label>Auto-close after quiet days<input id="ec" type="number" min="0" max="365" value="${u.close_days}"></label>
+        <label>Monthly credit cap ($)<input id="ecap" type="number" min="0" max="10000" step="0.5" placeholder="5 (default)" value="${u.credit_cap == null ? '' : +u.credit_cap}"></label>
         <label>Account<select id="ed"><option value="0">Active</option><option value="1" ${u.disabled ? 'selected' : ''}>Paused (can't use the app)</option></select></label>
       </div><label>Admin note (only you see this)<textarea id="eo" rows="2">${esc(u.admin_note || '')}</textarea></label>
       <div class="row" style="margin-top:10px"><button class="primary" id="es">Save</button>
         <span class="faint">${live('Instant Gmail updates', u.gmail_watch_exp)} · ${live('Instant Calendar updates', u.cal_exp)} · Time zone ${esc(u.tz)}</span></div></div>
-      <div class="tabs" id="tabs">${[['chats', 'Agent chats'], ['emails', 'Emails read'], ['ai', 'All AI calls'], ['undo', 'Agent changes'], ['logs', 'Logs'], ['jobs', 'Jobs']].map(([k, t], i) => `<button data-k="${k}" class="${i ? '' : 'on'}">${t}</button>`).join('')}</div>
+      <div class="tabs" id="tabs">${[['chats', 'Agent chats'], ['emails', 'Emails read'], ['ai', 'All AI calls'], ['undo', 'Agent changes'], ['logs', 'Logs'], ['jobs', 'Jobs'], ['views', 'Admin views']].map(([k, t], i) => `<button data-k="${k}" class="${i ? '' : 'on'}">${t}</button>`).join('')}</div>
       <div id="tab"></div>`;
+    $('#viewas').onclick = async () => {
+      const w = window.open('about:blank', '_blank'); // open now, so the browser does not block it
+      try { const { url } = await api('view_as', { id: u.id }); if (w) w.location = url; else location.href = url; }
+      catch (e) { if (w) w.close(); toast(e.message, true); }
+    };
     $('#es').onclick = async () => {
-      try { await api('user_update', { id: u.id, name: $('#en').value, close_days: +$('#ec').value, disabled: $('#ed').value === '1', admin_note: $('#eo').value }); toast('Saved'); }
+      try { await api('user_update', { id: u.id, name: $('#en').value, close_days: +$('#ec').value, disabled: $('#ed').value === '1', admin_note: $('#eo').value, credit_cap: $('#ecap').value }); toast('Saved'); }
       catch (e) { toast(e.message, true); }
     };
     let tabDays = 0, tabK = 'chats';
@@ -603,6 +611,7 @@ function itemHtml(k, r) {
     <details><summary class="dim" style="cursor:pointer;margin-top:4px">In / out</summary><div class="grid2"><div class="pre">${esc(r.input || '')}</div><div class="pre">${esc(r.output || r.error || '')}</div></div></details></div>`;
   if (k === 'emails') { const x = r.result || {}; return `<tr><td style="white-space:nowrap">${dt(r.item_at || r.at)}</td><td>${r.src === 'calendar' ? 'Calendar' : 'Email'}</td><td>${esc(r.sender)}</td><td>${esc(r.subject)}</td><td><b>${esc(x.did || '')}</b><div class="faint">${esc(x.why || '')}</div></td></tr>`; }
   if (k === 'logs') return logRow(r);
+  if (k === 'views') return `<tr><td style="white-space:nowrap">${dt(r.at)}</td><td>Opened "View as user"</td><td class="faint mono">${esc(r.ip || '')}</td></tr>`;
   if (k === 'undo') return `<tr><td style="white-space:nowrap">${dt(r.at)}</td><td>${esc(r.ask || '')}</td><td>${esc(r.label)}</td><td>${r.undone ? pill('undone') : ''}</td></tr>`;
   return '';
 }

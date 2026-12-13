@@ -3,6 +3,7 @@
 // (the meeting day, not the day the invite was sent). Steps you added or edited yourself are never changed.
 const { z } = require('zod');
 const O = require('./obs');
+const C = require('./credits');
 const { q } = require('./db');
 const { getMessage, gapi, CAL } = require('./google');
 const { hasKey, STEPS, MODEL } = require('./ai');
@@ -43,6 +44,7 @@ let client = null;
 async function askClaude(text, uid, label) {
   if (!client) { const Anthropic = require('@anthropic-ai/sdk'); client = new Anthropic(); }
   const { zodOutputFormat } = require('@anthropic-ai/sdk/helpers/zod');
+  if (await C.out(uid)) return null; // out of credits this month
   const cfg = await O.agentConfig('steps', DEF, uid);
   const t0 = Date.now();
   let r;

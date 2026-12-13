@@ -8,6 +8,10 @@ const DAY = col => `(${col} at time zone ${TZ})::date`;
 // Cost of one AI call in dollars, from the prices table (editable in Settings).
 const COST = `((c.input_tokens * coalesce(p.input, 0) + c.output_tokens * coalesce(p.output, 0) + c.cache_read * coalesce(p.cache_read, 0) + c.cache_write * coalesce(p.cache_write, 0)) / 1e6)`;
 const PJ = `left join prices p on p.model = c.model`;
+// Credits (Gilad, 2026-12-12): monthly cap per user ($5 default, null = default). Spent this month = AI + job-site pulls the user started.
+const CAP_DEFAULT = 5;
+const MONTH = `(date_trunc('month', now() at time zone ${TZ}) at time zone ${TZ})`;
+const SPENT = uid => `((select coalesce(sum(${COST}), 0) from ai_calls c ${PJ} where c.user_id = ${uid} and c.at >= ${MONTH}) + (select coalesce(sum(usd), 0) from spend s where s.user_id = ${uid} and s.at >= ${MONTH}))`;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const LEVELS = ['debug', 'info', 'warn', 'error'];
 const int = (v, d, lo, hi) => { v = Number.isFinite(+v) ? Math.round(+v) : d; return Math.min(hi, Math.max(lo, v)); };
@@ -302,7 +306,8 @@ const OPS = {
       q(`select u.id, u.name, u.google_email as email, u.created_at, u.last_seen, u.disabled, (u.refresh_enc is not null) as gmail,
           (select count(*) from jobs j where j.user_id = u.id and not j.removed) jobs,
           (select count(*) from ai_calls c where c.user_id = u.id and c.agent = 'agent') questions,
-          (select coalesce(sum(${COST}), 0) from ai_calls c ${PJ} where c.user_id = u.id) cost
+          (select coalesce(sum(${COST}), 0) from ai_calls c ${PJ} where c.user_id = u.id) cost,
+          ${SPENT('u.id')} month_spent, coalesce(u.credit_cap, ${CAP_DEFAULT}) cap
         from users u where ${where} order by u.created_at desc limit $2 offset $3`, [like, limit, offset]),
       q(`select count(*) n from users u where ${where}`, [like]),
     ]);
@@ -330,7 +335,9 @@ const OPS = {
   async user(b) {
     const id = str(b.id, 100);
     const { rows: [u] } = await q(`select id, name, google_email as email, google_sub is not null as google, (refresh_enc is not null) as gmail, tz, created_at, last_seen, last_sync,
-        gmail_watch_exp, cal_exp, import_state, close_days, disabled, admin_note,
+        gmail_watch_exp, cal_exp, import_state, close_days, disabled, admin_note, credit_cap, coalesce(credit_cap, ${CAP_DEFAULT}) cap,
+        ${SPENT('users.id')} month_spent,
+        (select coalesce(sum(${COST}), 0) from ai_calls c ${PJ} where c.user_id = users.id and c.at >= ${MONTH}) month_ai,
         (select count(*) from user_days d where d.user_id = users.id) days_active
       from users where id = $1`, [id]);
     if (!u) throw err(404, 'No such user.');
@@ -343,10 +350,25 @@ const OPS = {
     ]);
     return { user: u, jobs, counts: c };
   },
+  // "View as user": a 10-minute pass for the main app (read only there). Every view is saved; only admins see the list.
+  async view_as(b, req) {
+    const id = str(b.id, 100);
+    const { rows: [u] } = await q(`select id from users where id = $1`, [id]);
+    if (!u) throw err(404, 'No such user.');
+    const secret = process.env.ADMIN_SSO_SECRET;
+    if (!secret) throw err(503, 'ADMIN_SSO_SECRET is not set in this project yet.');
+    const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || null;
+    await q(`insert into admin_views (user_id, ip) values ($1, $2)`, [id, ip]);
+    const exp = String(Date.now() + 10 * 60e3), uB = Buffer.from(id, 'utf8').toString('base64url');
+    const sig = require('crypto').createHmac('sha256', secret).update('view-as:' + exp + '.' + uB).digest('base64url');
+    return { url: `${L.MAIN()}/api/view-as?t=${exp}.${uB}.${sig}` };
+  },
   async user_update(b) {
     const id = str(b.id, 100);
-    const { rowCount } = await q(`update users set name = $2, close_days = $3, disabled = $4, admin_note = $5 where id = $1`,
-      [id, str(b.name, 100), int(b.close_days, 16, 0, 365), !!b.disabled, str(b.admin_note, 2000)]);
+    // Credit cap: empty = default ($5). Otherwise dollars, 0 to 10,000.
+    const cap = b.credit_cap === '' || b.credit_cap == null || !Number.isFinite(+b.credit_cap) ? null : Math.min(10000, Math.max(0, Math.round(+b.credit_cap * 100) / 100));
+    const { rowCount } = await q(`update users set name = $2, close_days = $3, disabled = $4, admin_note = $5, credit_cap = $6 where id = $1`,
+      [id, str(b.name, 100), int(b.close_days, 16, 0, 365), !!b.disabled, str(b.admin_note, 2000), cap]);
     if (!rowCount) throw err(404, 'No such user.');
     await L.log('info', `Admin: updated user ${id}${b.disabled ? ' (paused)' : ''}`);
     return { ok: true };
@@ -360,6 +382,7 @@ const OPS = {
     if (k === 'emails') return { rows: (await q(`select id, at, src, item_at, sender, subject, result from ai_log where user_id = $1${W()} order by id desc limit $2 offset $3`, [id, limit, offset])).rows };
     if (k === 'ai') return { rows: (await q(`select c.id, c.at, c.agent, c.model, c.input, c.output, c.input_tokens, c.output_tokens, ${COST} as cost, c.ms, c.ok, c.error from ai_calls c ${PJ} where c.user_id = $1${W('c.')} order by c.id desc limit $2 offset $3`, [id, limit, offset])).rows };
     if (k === 'logs') return { rows: (await q(`select id, at, level, source, msg, meta from app_logs where user_id = $1${W()} order by id desc limit $2 offset $3`, [id, limit, offset])).rows };
+    if (k === 'views') return { rows: (await q(`select id, at, ip from admin_views where user_id = $1${W()} order by id desc limit $2 offset $3`, [id, limit, offset])).rows };
     if (k === 'undo') return { rows: (await q(`select id, at, label, ask, undone from agent_undo where user_id = $1${W()} order by id desc limit $2 offset $3`, [id, limit, offset])).rows };
     throw err(400, 'Unknown list.');
   },
@@ -530,5 +553,5 @@ module.exports = L.handle(async (req, res) => {
   const b = await L.body(req);
   const fn = Object.prototype.hasOwnProperty.call(OPS, b.op) ? OPS[b.op] : null;
   if (!fn) throw err(400, 'Unknown request.');
-  return res.status(200).json(await fn(b));
+  return res.status(200).json(await fn(b, req));
 });

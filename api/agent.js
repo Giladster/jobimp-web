@@ -7,7 +7,10 @@ const J = require('./_lib/jobops');
 const { hasKey } = require('./_lib/ai');
 const { linkOld } = require('./_lib/linkold');
 const O = require('./_lib/obs');
+const C = require('./_lib/credits');
 const M = require('./_lib/mailtext');
+const RM = require('./_lib/reminders');
+const G = require('./_lib/google');
 
 const MODEL = 'claude-opus-5-5';
 const SL = { saved: 'Saved', applied: 'Applied', interview: 'In process', offer: 'Offer', closed: 'Closed' };
@@ -26,12 +29,15 @@ const TOOLS = [
   { name: 'merge_jobs', description: 'Join two jobs that are really the same one. The first is folded into the second.', input_schema: obj({ from_job_id: int, into_job_id: int }, ['from_job_id', 'into_job_id']) },
   { name: 'set_auto_close_days', description: 'Set after how many quiet days a job closes by itself (0 = never).', input_schema: obj({ days: int }, ['days']) },
   { name: 'read_emails', description: "Read the saved text of the user's job emails (only when email reading is on). Give a job_id for that job's emails, a mail_id for one email, and/or words to search for. Returns up to 6 emails, newest first.", input_schema: obj({ job_id: int, mail_id: str, words: str }, []) },
+  { name: 'set_reminder', description: "Set a reminder for the user. when = the user's local date and time, 'YYYY-MM-DD HH:MM' (24h). Link a job if it is about one.", input_schema: obj({ text: str, when: str, job_id: int }, ['text', 'when']) },
+  { name: 'change_reminder', description: 'Change the words or the time of a reminder. Pass only what changes.', input_schema: obj({ reminder_id: int, text: str, when: str }, ['reminder_id']) },
+  { name: 'cancel_reminder', description: 'Cancel a reminder.', input_schema: obj({ reminder_id: int }, ['reminder_id']) },
   { name: 'undo', description: "Undo the Agent's own last changes. count = how many of its past change sets to undo (default 1).", input_schema: obj({ count: int }, []) },
 ];
 
 const READ_ONLY = new Set(['read_emails']);
 
-function context(user, jobs, removed, log, focusId, mail) {
+function context(user, jobs, removed, log, focusId, mail, rems) {
   const now = new Date().toLocaleString('en-CA', { timeZone: user.tz || 'Asia/Jerusalem', dateStyle: 'full', timeStyle: 'short' });
   const Jx = jobs.map(j => [
     `<job id="${j.id}"${j.id === focusId ? ' open_now="true"' : ''}>`,
@@ -46,7 +52,9 @@ function context(user, jobs, removed, log, focusId, mail) {
     return `- ${d10(r.item_at || r.at)} ${r.src === 'calendar' ? 'Calendar' : 'Email'} from ${clip(r.sender, 60)}: "${clip(r.subject, 90)}"` +
       (x.company || x.note ? ` -> ${[x.company, x.note].filter(Boolean).join(': ')}` : '') + (x.why ? ` (${clip(x.why, 120)})` : '') + (x.id ? ` [${r.src === 'calendar' ? 'event' : 'mail'}:${x.id}]` : '');
   }).join('\n');
-  return `Now: ${now}\nUser: ${user.name || 'the user'}\nAuto-close after quiet days: ${user.close_days} (0 = never)\nEmail reading: ${mail.on ? `on (${mail.saved} job emails saved; use read_emails)` : mail.connected ? 'off' : 'off (Gmail not connected)'}\n\n<jobs>\n${Jx || '(no jobs yet)'}\n</jobs>\n\n<removed_jobs>\n${R || '(none)'}\n</removed_jobs>\n\n<email_and_calendar_log newest_first="true">\n${L || '(nothing read yet)'}\n</email_and_calendar_log>`;
+  const tz = user.tz || 'Asia/Jerusalem';
+  const RL = rems.map(r => `- id ${r.id}: ${RM.label(r.at, tz)}: "${clip(r.text, 120)}"${r.job ? ` (job ${r.job})` : ''}${r.status === 'due' ? ' [went off, not cleared yet]' : ''}`).join('\n');
+  return `Now: ${now}\nUser's time zone: ${tz}\nUser: ${user.name || 'the user'}\nAuto-close after quiet days: ${user.close_days} (0 = never)\nEmail reading: ${mail.on ? `on (${mail.saved} job emails saved; use read_emails)` : mail.connected ? 'off' : 'off (Gmail not connected)'}\n\n<jobs>\n${Jx || '(no jobs yet)'}\n</jobs>\n\n<removed_jobs>\n${R || '(none)'}\n</removed_jobs>\n\n<reminders>\n${RL || '(none)'}\n</reminders>\n\n<email_and_calendar_log newest_first="true">\n${L || '(nothing read yet)'}\n</email_and_calendar_log>`;
 }
 
 const SYSTEM = `You are the Agent inside JobImp, a calm job search app. You help one job seeker with their own search.
@@ -60,7 +68,8 @@ After changes, check each tool result ("now" shows the saved values) and list ea
 Gmail and Calendar are read only: you never send, edit or delete anything there. You can write a draft email for the user to copy and send themselves. You cannot disconnect Gmail; the user does that in Settings.
 What the user sees: each message may start with <screen>, the page the user is looking at right now (its text, and numbered things they can click). Use it when they say "this", "here" or ask about what they see.
 Email text: you see each email's sender and subject, not its text, unless email reading is on. When it is on, use read_emails to answer about what an email says (tasks, dates, questions, details), and link the email you used. When it is off and the user asks what an email says, say in one line that you can't see email text yet, and offer: [Turn on email reading](mailon:1).
-Pointing: to show where to click, link to a numbered item on their screen like [the Save button](point:3); it glows softly. To send them to a page use [Settings](page:settings). Pages: today, alerts (Found), jobs (My jobs), interview (Interviews), stats, settings. To open a job use job links.
+Reminders: you can set, change and cancel reminders. They go off at the exact time: in the app (the chat and Today), or by email if the app is closed. When the user plans to do something later (send a follow-up, prepare, check back), offer once to remind them at a fitting time, e.g. "Want me to remind you Mon Dec 14 at 9:00 AM?". Set one only when the user says yes or asks. Use the user's time zone. If the time is unclear, ask first: "at 9" -> ask "9 AM or 9 PM?"; "Monday" with no time -> ask what time. If they name another city or zone, convert to theirs. After setting one, confirm the day and time in one line and link [your reminders](page:reminders).
+Pointing: to show where to click, link to a numbered item on their screen like [the Save button](point:3); it glows softly. To send them to a page use [Settings](page:settings). Pages: today, alerts (Found), jobs (My jobs), interview (Interviews), stats, settings, reminders (the reminders list in Settings). To open a job use job links.
 
 Privacy (answer any question about it, plainly and honestly, from these facts only):
 - Google access is read only: Gmail read only and Calendar read only. The app never sends, labels, moves or deletes any email or event.
@@ -73,6 +82,7 @@ Privacy (answer any question about it, plainly and honestly, from these facts on
 - Email reading (a switch next to "Agent", off unless the user turns it on): when on, the app also saves the text of the emails linked to your jobs, so the Agent can answer about them. Only those emails, never attachments. Turning it off deletes all saved email text right away.
 - Calendar: the app only looks for interview words in event titles and descriptions. Other events are never sent to AI and never saved.
 - An email or event that turns out not to be about a job leaves no trace: nothing about it is saved (only an internal id, so it is not checked twice).
+- Support: the JobImp team can open your account in read-only mode to fix problems and help you. They can't change, send or delete anything.
 - If you are not sure about something, say so and suggest asking the team.
 
 Links: whenever you mention a job, an email, an event or a website, make it a short link with a few words, like a web page link: [ScaleOps](job:12), [the invite email](mail:18c2f0a1b2), [the interview](event:abc123), [a timeline step](step:12:3) (job id 12, step number 3), [Fiverr careers](https://www.fiverr.com/jobs). Never write a bare web address. For an email with no mail id, link its timeline step instead. Only link ids and addresses you were given.
@@ -100,6 +110,8 @@ function changeSet(user, ask) {
     item(text, jobId, f) { done.push(text); items.push({ text, job: jobId || null, f: f || null }); },
     keep(row) { if (!seen.has('j' + row.id)) { seen.add('j' + row.id); before.push({ kind: 'job', row }); } },
     added(id) { before.push({ kind: 'new', id }); },
+    rem(r) { if (!seen.has('r' + r.id)) { seen.add('r' + r.id); before.push({ kind: 'rem', row: r }); } },
+    newRem(id) { before.push({ kind: 'newrem', id }); },
     settings(close_days) { if (!seen.has('s')) { seen.add('s'); before.push({ kind: 'settings', close_days }); } },
     async save() {
       if (!items.length) return null;
@@ -117,7 +129,9 @@ async function undoSets(user, n, id) {
   if (!rows.length) return { error: 'Nothing to undo.' };
   for (const u of rows) {
     for (const b of [...u.before].reverse()) {
-      if (b.kind === 'new') await q('update jobs set removed=true, updated_at=now() where id=$1 and user_id=$2', [b.id, user.id]);
+      if (b.kind === 'newrem') await RM.cancel(user, b.id);
+      else if (b.kind === 'rem') await RM.restore(user, b.row);
+      else if (b.kind === 'new') await q('update jobs set removed=true, updated_at=now() where id=$1 and user_id=$2', [b.id, user.id]);
       else if (b.kind === 'settings') await q('update users set close_days=$2 where id=$1', [user.id, b.close_days]);
       else if (b.kind === 'job') {
         const r = b.row;
@@ -201,6 +215,31 @@ async function runTool(user, name, x, cs) {
       return say(d ? `Jobs now close after ${d} quiet days` : 'Jobs no longer close by themselves');
     }
     case 'read_emails': return M.read(user, x);
+    case 'set_reminder': {
+      const tz = user.tz || 'Asia/Jerusalem', at = RM.fromLocal(x.when, tz);
+      if (!at) return { error: "Use 'YYYY-MM-DD HH:MM' for the time." };
+      const r = await RM.add(user, { text: x.text, at, job_id: x.job_id, by: 'agent', base: user._base });
+      if (r.error) return r;
+      cs.newRem(r.reminder.id); f = 'reminder';
+      cs.item(`Reminder set: ${RM.label(at, tz)}, "${clip(r.reminder.text, 60)}"`, r.reminder.job_id, f);
+      return { ok: true, reminder_id: r.reminder.id, now: { when: RM.label(at, tz), text: r.reminder.text }, link: 'page:reminders' };
+    }
+    case 'change_reminder': {
+      const tz = user.tz || 'Asia/Jerusalem';
+      let at; if (x.when != null) { at = RM.fromLocal(x.when, tz); if (!at) return { error: "Use 'YYYY-MM-DD HH:MM' for the time." }; }
+      const r = await RM.edit(user, x.reminder_id, { text: x.text, at, base: user._base });
+      if (r.error) return r;
+      cs.rem(r.before); f = 'reminder';
+      cs.item(`Reminder changed: ${RM.label(r.reminder.at, tz)}, "${clip(r.reminder.text, 60)}"`, r.reminder.job_id, f);
+      return { ok: true, now: { when: RM.label(r.reminder.at, tz), text: r.reminder.text }, link: 'page:reminders' };
+    }
+    case 'cancel_reminder': {
+      const r = await RM.cancel(user, x.reminder_id);
+      if (r.error) return r;
+      cs.rem(r.before); f = 'reminder';
+      cs.item(`Reminder cancelled: "${clip(r.before.text, 60)}"`, r.before.job_id, f);
+      return { ok: true, done: 'cancelled', link: 'page:reminders' };
+    }
     case 'undo': {
       const r = await undoSets(user, x.count);
       if (r.ok) cs.item('Undid: ' + r.undone.join('; '));
@@ -222,6 +261,9 @@ function describe(c, byId) {
     case 'restore_job': return `Bring back ${n(x.job_id)}`;
     case 'merge_jobs': return `Merge ${n(x.from_job_id)} into ${n(x.into_job_id)}`;
     case 'set_auto_close_days': return x.days ? `Close jobs after ${x.days} quiet days` : 'Stop closing jobs by themselves';
+    case 'set_reminder': return `Remind you ${x.when ? RM.label(RM.fromLocal(x.when, 'UTC') || x.when, 'UTC') : ''}: "${clip(x.text, 60)}"`;
+    case 'change_reminder': return `Change a reminder${x.when ? ` to ${RM.label(RM.fromLocal(x.when, 'UTC') || x.when, 'UTC')}` : ''}${x.text ? `: "${clip(x.text, 60)}"` : ''}`;
+    case 'cancel_reminder': return 'Cancel a reminder';
     case 'undo': return `Undo my last ${x.count > 1 ? x.count + ' changes' : 'change'}`;
   }
   return c.name;
@@ -235,6 +277,7 @@ let client = null;
 module.exports = A.handle(async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST' });
   const user = await A.requireUser(req);
+  user._base = G.baseUrl(req);
   const b = await A.body(req);
 
   if (b.op === 'undo') {
@@ -280,11 +323,12 @@ module.exports = A.handle(async (req, res) => {
   while (msgs.length && msgs[0].role !== 'user') msgs.shift();
   if (!msgs.length || msgs[msgs.length - 1].role !== 'user') throw err(400, 'Nothing to answer.');
 
-  const [{ rows: jobs }, { rows: removed }, { rows: log }, mail] = await Promise.all([
+  const [{ rows: jobs }, { rows: removed }, { rows: log }, mail, rems] = await Promise.all([
     q('select * from jobs where user_id=$1 and not removed order by updated_at desc, id limit 200', [user.id]),
     q('select id, co, role from jobs where user_id=$1 and removed order by updated_at desc limit 30', [user.id]),
     q(`select at, src, item_at, sender, subject, result from ai_log where user_id=$1 and (result->>'kind') is distinct from 'none' order by coalesce(item_at, at) desc limit 150`, [user.id]),
     M.state(user),
+    RM.list(user),
   ]);
   const byId = Object.fromEntries([...jobs, ...removed].map(j => [j.id, j]));
   const focus = Number.isInteger(+b.jobId) ? +b.jobId : null;
@@ -296,9 +340,10 @@ module.exports = A.handle(async (req, res) => {
     last.content = `<screen page="${clip(sc.view, 20)}"${sc.job ? ` job_id="${+sc.job}"` : ''}>\n${clip(sc.text, 5000)}\n<clickable>\n${refs}\n</clickable>\n</screen>\n\n${last.content}`;
   }
 
+  await C.need(user.id);
   if (!client) { const Anthropic = require('@anthropic-ai/sdk'); client = new Anthropic(); }
   const cfg = await O.agentConfig('agent', DEF(), user.id);
-  const system = [{ type: 'text', text: cfg.prompt }, { type: 'text', text: context(user, jobs, removed, log, focus, mail), cache_control: { type: 'ephemeral' } }];
+  const system = [{ type: 'text', text: cfg.prompt }, { type: 'text', text: context(user, jobs, removed, log, focus, mail, rems), cache_control: { type: 'ephemeral' } }];
   const cs = changeSet(user, ask);
   let text = '';
   // Admin log: the user's question and the answer, tokens of all steps added up, and the tools used.

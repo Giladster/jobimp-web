@@ -70,7 +70,9 @@ async function gapi(user, url, { method = 'GET', json } = {}) {
     if (r.status === 204) return {};
     const d = await r.json().catch(() => ({}));
     if (r.ok) return d;
-    O.log(r.status === 429 || r.status === 404 ? 'info' : 'warn', src, `Google ${src} ${r.status}: ${d.error?.message || ''}`, { url: url.split('?')[0].replace(/\/(messages|events)\/[^/]+/, '/$1/…') }, user.id);
+    const slow = r.status === 429 || (r.status === 403 && /rate|quota/i.test(JSON.stringify(d.error || '')));
+    // "Too fast" is normal and retried, so it is info. It becomes a warning only when we give up.
+    O.log(r.status === 404 || (slow && tryN < 3) ? 'info' : 'warn', src, `Google ${src} ${r.status}: ${d.error?.message || ''}`, { url: url.split('?')[0].replace(/\/(messages|events)\/[^/]+/, '/$1/…') }, user.id);
     const tooFast = r.status === 429 || (r.status === 403 && /rate|quota/i.test(JSON.stringify(d.error || '')));
     if (tooFast && tryN < 3) { await new Promise(ok => setTimeout(ok, [2000, 5000, 10000][tryN])); continue; }
     const e = tooFast ? err(429, 'Google asked us to slow down. Continuing in a moment…') : err(r.status, d.error?.message || 'Google request failed');
