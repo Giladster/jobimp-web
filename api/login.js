@@ -4,6 +4,7 @@ const A = require('./_lib/auth');
 const G = require('./_lib/google');
 const O = require('./_lib/obs');
 const C = require('./_lib/credits');
+const F = require('./_lib/features');
 
 module.exports = A.handle(async (req, res) => {
   if (req.method === 'GET') {
@@ -13,7 +14,9 @@ module.exports = A.handle(async (req, res) => {
     if (uid) { const { rows } = await q('select id, name, google_email from users where id=$1', [uid]); user = rows[0] ? { id: rows[0].id, name: rows[0].name } : null; if (view && rows[0]) user.email = rows[0].google_email || ''; }
     // flags = feature switches set in the admin app (on/off, or only some users).
     // viewing = an admin is looking at this account (read only). Only the admin's own browser gets this.
-    return res.status(200).json({ user, google: G.configured(), flags: await O.flagsFor(user?.id), viewing: !!(view && user), credits: user ? await C.status(user.id).catch(() => null) : null });
+    // hidden = features turned off for users that this admin still sees (with a "Hidden" tag).
+    const feat = await F.forUser(user?.id);
+    return res.status(200).json({ user, google: G.configured(), flags: feat.flags, hidden: feat.hidden, viewing: !!(view && user), credits: user ? await C.status(user.id).catch(() => null) : null });
   }
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST' });
   const b = await A.body(req);

@@ -11,6 +11,7 @@ const C = require('./_lib/credits');
 const M = require('./_lib/mailtext');
 const RM = require('./_lib/reminders');
 const G = require('./_lib/google');
+const F = require('./_lib/features');
 
 const MODEL = 'claude-opus-5-5';
 const SL = { saved: 'Saved', applied: 'Applied', interview: 'In process', offer: 'Offer', closed: 'Closed' };
@@ -146,6 +147,7 @@ async function undoSets(user, n, id) {
 
 async function runTool(user, name, x, cs) {
   let jid = null, f = null;
+  if (/_reminder$/.test(name) && !(await F.on('reminders', user.id))) return { error: 'Reminders are turned off.' };
   const say = async s => {
     cs.item(s, jid, f);
     const { rows } = jid ? await q('select co, role, status, applied, removed, tl from jobs where id=$1', [jid]) : { rows: [] };
@@ -297,6 +299,7 @@ module.exports = A.handle(async (req, res) => {
     return res.status(200).json({ log: rows, total: c[0].n });
   }
   if (b.op === 'apply') {
+    await F.need('agent', user.id);
     // The user said OK to a plan: do exactly those steps.
     const calls = (Array.isArray(b.calls) ? b.calls : []).slice(0, 20).filter(c => c && TOOLS.some(t => t.name === c.name) && c.input && typeof c.input === 'object');
     if (!calls.length) throw err(400, 'Nothing to do.');
@@ -315,6 +318,7 @@ module.exports = A.handle(async (req, res) => {
     return res.status(200).json({ text, changed: cs.items.length > 0, undoId, changes: cs.items });
   }
 
+  await F.need('agent', user.id); // admin Features tab: Agent chat off
   if (!hasKey()) throw err(503, 'The AI key is not set yet.');
   const plan = b.mode === 'plan';
   const msgs = (Array.isArray(b.messages) ? b.messages : []).slice(-20)
@@ -343,7 +347,12 @@ module.exports = A.handle(async (req, res) => {
   await C.need(user.id);
   if (!client) { const Anthropic = require('@anthropic-ai/sdk'); client = new Anthropic(); }
   const cfg = await O.agentConfig('agent', DEF(), user.id);
-  const system = [{ type: 'text', text: cfg.prompt }, { type: 'text', text: context(user, jobs, removed, log, focus, mail, rems), cache_control: { type: 'ephemeral' } }];
+  // Features turned off in the admin app: the Agent must not offer or link them.
+  const feat = await F.forUser(user.id);
+  const off = F.FEATURES.filter(x => x.def && !feat.flags[x.key]);
+  const offNote = off.length ? `\n\n<turned_off>These parts of the app are turned off for this user. Do not offer, mention or link them: ${off.map(x => x.label).join(', ')}.</turned_off>` : '';
+  const tools = (await F.on('reminders', user.id)) ? TOOLS : TOOLS.filter(t => !/_reminder$/.test(t.name));
+  const system = [{ type: 'text', text: cfg.prompt }, { type: 'text', text: context(user, jobs, removed, log, focus, mail, rems) + offNote, cache_control: { type: 'ephemeral' } }];
   const cs = changeSet(user, ask);
   let text = '';
   // Admin log: the user's question and the answer, tokens of all steps added up, and the tools used.
@@ -353,7 +362,7 @@ module.exports = A.handle(async (req, res) => {
     meta: { steps, tools: used, mode: plan ? 'ask first' : 'auto', page: sc?.view || null, undo_id: undoId, changes: cs.items.length ? cs.items : undefined } });
   for (let step = 0; step < 6; step++) {
     let r; const t1 = Date.now();
-    try { r = await client.messages.create({ model: cfg.model, max_tokens: cfg.max_tokens, system, tools: TOOLS, output_config: { effort: cfg.effort }, messages: msgs }); }
+    try { r = await client.messages.create({ model: cfg.model, max_tokens: cfg.max_tokens, system, tools, output_config: { effort: cfg.effort }, messages: msgs }); }
     catch (e) { trace.push({ t: 'model', ms: Date.now() - t1, error: clip(e.message, 500) }); await done(text, false, e.message); throw e; }
     steps++; O.addUsage(usage, r.usage);
     text = r.content.filter(c => c.type === 'text').map(c => c.text).join('').trim();

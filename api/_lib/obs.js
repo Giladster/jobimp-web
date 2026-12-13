@@ -107,8 +107,9 @@ async function agentConfig(key, def, uid) {
 async function flagsFor(uid) {
   try {
     const c = await load();
-    return Object.fromEntries(c.flags.map(f => [f.key, !!f.enabled && (f.percent >= 100 || (!!uid && bucket(uid, 'flag:' + f.key) < f.percent))]));
-  } catch { return {}; }
+    const defs = Object.fromEntries(require('./features').FEATURES.map(f => [f.key, f.def]));
+    return { ...defs, ...Object.fromEntries(c.flags.map(f => [f.key, !!f.enabled && (f.percent >= 100 || (!!uid && bucket(uid, 'flag:' + f.key) < f.percent))])) };
+  } catch { return Object.fromEntries(require('./features').FEATURES.map(f => [f.key, f.def])); }
 }
 
 // One row per AI call (or per Agent question: all its steps added up).

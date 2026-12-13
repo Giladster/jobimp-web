@@ -41,6 +41,13 @@ h2 { font-size: 14px; font-weight: 600; margin: 28px 0 10px; }
 .mono { font-family: var(--mono); font-size: 12px; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .grow { flex: 1; }
+.frows td { vertical-align: middle; }
+.tg { position: relative; display: inline-block; width: 38px; height: 22px; flex: none; }
+.tg input { opacity: 0; width: 0; height: 0; position: absolute; }
+.tg span { position: absolute; inset: 0; border-radius: 99px; background: var(--line); cursor: pointer; transition: background .2s; }
+.tg span::after { content: ''; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--dim); transition: transform .2s, background .2s; }
+.tg input:checked + span { background: var(--good); }
+.tg input:checked + span::after { transform: translateX(16px); background: #0e0e10; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
 a.tile { color: inherit; display: block; }

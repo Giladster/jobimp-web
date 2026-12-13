@@ -10,6 +10,7 @@ const O = require('./_lib/obs');
 const C = require('./_lib/credits');
 const { hasKey } = require('./_lib/ai');
 const { norm } = require('./_lib/sync');
+const F = require('./_lib/features');
 
 const SN = src => S.SITES[src]?.name || src;
 const clip = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n) : s; };
@@ -74,6 +75,7 @@ module.exports = A.handle(async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST' });
   const user = await A.requireUser(req);
   const b = await A.body(req);
+  await F.need('page_alerts', user.id); // admin Features tab: Found page off = no job search
   await S.init();
 
   if (b.op === 'search') {
@@ -173,7 +175,7 @@ module.exports = A.handle(async (req, res) => {
   }
 
   if (b.op === 'saved') {
-    const on = !!(await O.flagsFor(user.id)).scheduled_search;
+    const on = await F.on('scheduled_search', user.id);
     if (b.add) {
       const words = clip(b.add, 500).trim(); if (words.length < 2) throw err(400, 'Nothing to save.');
       await q(`insert into saved_searches (user_id, words, every, enabled) values ($1,$2,$3,false)`, [user.id, words, ['daily', 'weekly'].includes(b.every) ? b.every : 'daily']);

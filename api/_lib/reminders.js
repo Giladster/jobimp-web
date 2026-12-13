@@ -155,6 +155,7 @@ async function fire(id) {
   const r = rows[0]; if (!r) return { ok: true, skipped: true };
   const { rows: u } = await q('select * from users where id=$1', [r.user_id]);
   const user = u[0]; if (!user) return { ok: true };
+  if (!(await require('./features').on('reminders', user.id))) return { ok: true, off: true }; // turned off in admin Features
   const open = user.alive_at && Date.now() - new Date(user.alive_at) < ALIVE_MS;
   if (open || r.seen_at) return { ok: true, open: true };
   const co = r.job_id ? (await q('select co, role from jobs where id=$1', [r.job_id])).rows[0] : null;

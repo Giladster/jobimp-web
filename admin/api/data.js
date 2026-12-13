@@ -2,6 +2,20 @@
 const L = require('./_lib');
 const { q, err } = L;
 
+// Pages and features for the Features tab. Keep in step with api/_lib/features.js in the main app.
+// def = what users get when there is no row yet.
+const FEATURES = [
+  { key: 'page_today', label: 'Today', group: 'Pages', def: true },
+  { key: 'page_alerts', label: 'Found (job search)', group: 'Pages', def: true },
+  { key: 'page_jobs', label: 'My jobs', group: 'Pages', def: true },
+  { key: 'page_interview', label: 'Interviews (recording)', group: 'Pages', def: true },
+  { key: 'page_stats', label: 'Stats', group: 'Pages', def: true },
+  { key: 'agent', label: 'Agent chat', group: 'Features', def: true },
+  { key: 'reminders', label: 'Reminders', group: 'Features', def: true },
+  { key: 'voice', label: 'Voice input (mic)', group: 'Features', def: true },
+  { key: 'scheduled_search', label: 'Scheduled search', group: 'Features', def: false },
+];
+
 const TZ = `'Asia/Jerusalem'`;
 const TODAY = `(now() at time zone ${TZ})::date`;
 const DAY = col => `(${col} at time zone ${TZ})::date`;
@@ -493,8 +507,12 @@ const OPS = {
     return { ok: true };
   },
 
-  /* ---------- Feature switches ---------- */
-  async flags() { return { rows: (await q(`select * from flags order by key`)).rows }; },
+  /* ---------- Features tab: pages and features users can see, plus other switches ---------- */
+  async flags() {
+    const rows = (await q(`select * from flags order by key`)).rows, by = Object.fromEntries(rows.map(r => [r.key, r]));
+    const features = FEATURES.map(f => { const r = by[f.key]; return { ...f, enabled: r ? r.enabled : f.def, percent: r ? r.percent : 100, updated_at: r?.updated_at || null }; });
+    return { features, rows: rows.filter(r => !FEATURES.some(f => f.key === r.key)) };
+  },
   async flag_save(b) {
     const key = str(b.key, 60).trim();
     if (!/^[a-z0-9_.-]+$/i.test(key)) throw err(400, 'Name: letters, numbers, _ . - only.');

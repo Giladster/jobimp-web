@@ -114,7 +114,7 @@ function showLogin(msg) {
 /* ---------- layout + routing ---------- */
 const PAGES = [
   ['overview', 'Overview'], ['funnel', 'User funnel'], ['agents', 'Agents'], ['ai', 'AI calls'], ['evals', 'Evals'], ['users', 'Users'], ['usage', 'Usage'], ['logs', 'App logs'],
-  ['search', 'Job search'], ['sources', 'Data sources'], ['google', 'Gmail & Calendar'], ['vectors', 'Vector DB'], ['ab', 'A/B tests'], ['flags', 'Switches'], ['settings', 'Settings'],
+  ['search', 'Job search'], ['sources', 'Data sources'], ['google', 'Gmail & Calendar'], ['vectors', 'Vector DB'], ['ab', 'A/B tests'], ['features', 'Features'], ['settings', 'Settings'],
 ];
 let timer = null, CODE = '';
 function shell() {
@@ -533,12 +533,20 @@ const VIEWS = {
     };
   },
 
-  /* ---------- Switches ---------- */
-  async flags(m) {
-    const { rows } = await api('flags');
-    m.innerHTML = head('Switches', 'Turn features on or off without a code change, for everyone or for some users (%). A feature must be built to read its switch; the app gets them at sign-in.') + `
+  /* ---------- Features: turn pages and features on/off for users (admins always see all) ---------- */
+  async features(m) {
+    const { features, rows } = await api('flags');
+    const grp = g => features.filter(f => f.group === g).map(featRow).join('');
+    m.innerHTML = head('Features', 'Turn pages and features on or off for users. Off = it disappears from the app and the backend blocks it. You (admin) still see everything, marked "Hidden". Changes reach users within about 30 seconds.') + `
+      ${['Pages', 'Features'].map(g => `<h3 style="margin:18px 0 8px">${g}</h3><div class="tablewrap"><table style="table-layout:fixed"><thead><tr><th style="width:38%">Name</th><th style="width:14%">On</th><th style="width:16%">Users</th><th>Status</th></tr></thead><tbody class="frows">${grp(g)}</tbody></table></div>`).join('')}
+      <h3 style="margin:26px 0 4px">Other switches</h3><p class="dim" style="margin:0 0 8px">For tech tests. A switch only works if the code reads it.</p>
       <div class="tablewrap"><table><thead><tr><th>Name</th><th>On</th><th>Users</th><th>Note</th><th></th></tr></thead><tbody id="rows">
       ${rows.map(f => flagRow(f)).join('')}${flagRow({ key: '', enabled: false, percent: 100, note: '' }, true)}</tbody></table></div>`;
+    m.querySelectorAll('.frows').forEach(tb => tb.onchange = async e => {
+      const tr = e.target.closest('tr'); if (!tr) return;
+      const on = tr.querySelector('[name=on]').checked, p = +tr.querySelector('[name=p]').value;
+      try { await api('flag_save', { key: tr.dataset.key, enabled: on, percent: p, note: '' }); toast(`${tr.dataset.label}: ${on ? (p < 100 ? `on for ${p}%` : 'on') : 'off'}`); route(); } catch (err) { toast(err.message, true); route(); }
+    });
     $('#rows').onclick = async e => {
       const b = e.target.closest('button[data-act]'); if (!b) return;
       const tr = b.closest('tr'), v = s => tr.querySelector(s);
@@ -549,6 +557,7 @@ const VIEWS = {
       } catch (err) { toast(err.message, true); }
     };
   },
+  flags(m) { return VIEWS.features(m); },
 
   /* ---------- Settings ---------- */
   async settings(m) {
@@ -693,6 +702,14 @@ function abCard(t, res, live) {
     <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Side</th><th>Users</th><th>Calls</th><th>Avg in tokens</th><th>Avg out tokens</th><th>Avg cost</th><th>Avg time</th><th>Errors</th><th>Avg steps</th></tr></thead>
     <tbody>${['A', 'B'].map(k => `<tr>${row(k).map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     <div class="row" style="margin-top:10px">${running ? `<button data-act="stop" data-id="${t.id}">Stop</button>` : ''}${live[t.agent] === t.b_version_id ? pill('B is live', 'good') : `<button class="primary" data-act="live" data-id="${t.id}">Make B live for everyone</button>`}</div></div>`;
+}
+
+function featRow(f) {
+  const st = !f.enabled ? pill('Off: hidden from users', 'bad') : f.percent < 100 ? pill(`On for ${f.percent}% of users`, 'warn') : pill('On for everyone', 'good');
+  return `<tr data-key="${esc(f.key)}" data-label="${esc(f.label)}"><td><b>${esc(f.label)}</b></td>
+    <td><label class="tg"><input type="checkbox" name="on" ${f.enabled ? 'checked' : ''}><span></span></label></td>
+    <td><select name="p">${[100, 80, 50, 20, 10, 5].map(p => `<option value="${p}" ${+f.percent === p ? 'selected' : ''}>${p}%</option>`).join('')}</select></td>
+    <td>${st}</td></tr>`;
 }
 
 function flagRow(f, isNew) {

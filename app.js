@@ -33,8 +33,24 @@ const I=p=>`<svg class="i" viewBox="0 0 24 24">${p}</svg>`;
 const SPARK='<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>';
 function toast(t,undo){const el=$('#toast');el.innerHTML=esc(t)+(undo?' <button class="link" data-undo>Undo</button>':'');el.classList.toggle('act',!!undo);el.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('on','act'),undo?5000:2200)}
 
+/* features the admin turned on/off (admin app, Features tab). Admins get all, with a "Hidden" tag on what users don't see. */
+let FEAT={},HID=[];
+const fon=k=>FEAT[k]!==false;
+const PAGEF={today:'page_today',history:'page_today',alerts:'page_alerts',jobs:'page_jobs',job:'page_jobs',interview:'page_interview',stats:'page_stats'};
+const pageOn=v=>!PAGEF[v]||fon(PAGEF[v]);
+function setFeat(d){FEAT=(d&&d.flags)||{};HID=(d&&d.hidden)||[];applyFeat()}
+function applyFeat(){
+  document.querySelectorAll('#nav .nv').forEach(b=>{const k=PAGEF[b.dataset.v];b.hidden=!!k&&!fon(k);
+    let t=b.querySelector('.hidtag');if(k&&HID.includes(k)){if(!t)b.insertAdjacentHTML('beforeend','<span class="hidtag">Hidden</span>')}else if(t)t.remove()});
+  document.body.classList.toggle('noagent',!fon('agent'));
+  $('#mic').hidden=!fon('voice');
+  let a=$('#agentHid');if(HID.includes('agent')){if(!a)$('#agent').insertAdjacentHTML('afterbegin','<span class="hidtag" id="agentHid" title="Turned off for users in the admin app">Hidden from users</span>')}else if(a)a.remove();
+  if(!pageOn(view)&&$('#page').innerHTML)show(view);
+}
+
 /* navigation */
 function show(v,keepScope){
+  if(!pageOn(v))v=['today','alerts','jobs','interview','stats'].find(pageOn)||'settings';
   view=v;closeModal();NOPEN=false;if(v==='settings'){LOGST.open=false;LOGST.rows=null;ALOG.open=false;ALOG.rows=null}
   document.querySelectorAll('.nv').forEach(b=>b.classList.toggle('on',b.dataset.v===(v==='job'?'jobs':v==='history'?'today':v)));
   $('#main').scrollTop=0;
@@ -796,7 +812,7 @@ let REMS=[],remT=null,remKey='';const REM_SHOWN=new Set(),REM_WAIT=[];
 const IC_REM='<path d="M12 8v4l2.5 2.5"/><circle cx="12" cy="13" r="7.5"/><path d="M4.5 5.5l3-2.5M19.5 5.5l-3-2.5"/>';
 const remWhen=r=>new Date(r.at).toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 const remJob=r=>r.job&&jobs.some(j=>j.id===r.job)?`<a href="#" class="alink" data-alink="job:${r.job}">${esc(r.co||'the job')}</a>`:'';
-async function loadRems(alive){if(!REAL)return;try{const d=await api('/api/reminders',{op:alive?'alive':'list'});setRems(d.reminders)}catch{}}
+async function loadRems(alive){if(!REAL||!fon('reminders'))return;try{const d=await api('/api/reminders',{op:alive?'alive':'list'});setRems(d.reminders)}catch{}}
 function setRems(list){REMS=list||[];planRem();
   REMS.filter(r=>r.status==='due'&&!r.seen&&!REM_SHOWN.has(r.id)).forEach(r=>remFire(r));
   const k=JSON.stringify(REMS.map(r=>[r.id,r.at,r.text,r.status]));if(k!==remKey){remKey=k;if(view==='today'||view==='settings'){const keep=$('#main').scrollTop;render();$('#main').scrollTop=keep}}}
@@ -811,7 +827,7 @@ function remFire(r){r.status='due';if(REM_SHOWN.has(r.id))return;if(document.hid
 function remPop(r){$('#rempop')?.remove();const el=document.createElement('div');el.id='rempop';el.className='rempop';
   el.innerHTML=`<span class="rring">${I(IC_REM)}</span><div class="txt"><div class="t3">Reminder · ${esc(remWhen(r))}</div><div class="t1">${esc(r.text)}</div>${remJob(r)?`<div class="t2">${remJob(r)}</div>`:''}</div><button class="act" data-remclr="${r.id}">Clear</button><button class="xclr" data-rempopx aria-label="Close">${I('<path d="M6 6l12 12M18 6L6 18"/>')}</button>`;
   document.body.appendChild(el)}
-function remToday(){if(!REAL)return'';const due=REMS.filter(r=>r.status==='due'),up=REMS.filter(r=>r.status==='scheduled').slice(0,3);if(!due.length&&!up.length)return'';
+function remToday(){if(!REAL||!fon('reminders'))return'';const due=REMS.filter(r=>r.status==='due'),up=REMS.filter(r=>r.status==='scheduled').slice(0,3);if(!due.length&&!up.length)return'';
   return `<section class="tw-card"><div class="twl"><span>Reminders</span><button class="link" data-alink="page:reminders">All reminders</button></div><div class="list">`+
     due.map(r=>`<div class="remrow due"><span class="rring">${I(IC_REM)}</span><div class="txt"><div class="t1">${esc(r.text)}</div><div class="t2">${esc(remWhen(r))}${remJob(r)?' · '+remJob(r):''}</div></div><button class="tbtn p" data-remclr="${r.id}">Clear</button></div>`).join('')+
     up.map(r=>`<div class="remrow"><span class="rdot">${I(IC_REM)}</span><div class="txt"><div class="t1">${esc(r.text)}</div><div class="t2">${esc(remWhen(r))}${remJob(r)?' · '+remJob(r):''}</div></div></div>`).join('')+`</div></section>`}
@@ -1273,6 +1289,7 @@ function creditsHtml(c){
 function showViewBar(u){const b=$('#viewbar');b.innerHTML=`Viewing as <b>${esc(u.email||u.name||u.id)}</b> · read only <a href="/api/view-as?exit=1">Exit</a>`;b.hidden=false}
 function signOut(){store.del('jobimp-token');store.del('jobimp-account');api('/api/login',{logout:true}).catch(()=>{})}
 async function openReal(){
+  try{setFeat(await api('/api/login'))}catch{}
   const d=await api('/api/jobs');loadReal(d);startApp();
   try{api('/api/jobs',{op:'tz',tz:Intl.DateTimeFormat().resolvedOptions().timeZone})}catch{}
   loadCleared();
@@ -1293,7 +1310,7 @@ document.addEventListener('click',e=>{if(e.target.closest('[data-switch]')){sign
 (async function autoLogin(){
   const msg={connected:'',denied:'Google sign-in was canceled.',failed:'Google sign-in did not work. Try again.',taken:'That Google account is already used by another JobImp account.',off:'Google sign-in is not set up yet.'};
   const gq=new URLSearchParams(location.search).get('google');if(gq)history.replaceState(null,'',location.pathname);
-  let me=null;try{const d=await api('/api/login');me=d.user;GOOGLE_ON=!!d.google;if(d.viewing&&me)showViewBar(me)}catch{}
+  let me=null;try{const d=await api('/api/login');me=d.user;GOOGLE_ON=!!d.google;setFeat(d);if(d.viewing&&me)showViewBar(me)}catch{}
   if(gq&&msg[gq])toast(msg[gq]);
   try{
     if(me){await openReal();if(gq==='connected')toast('Gmail connected. Reading your job emails…');return}
@@ -1455,7 +1472,7 @@ function renderSettings(){
     <div class="lbl" style="margin-top:0">Auto-close</div>
     <div class="setrow">Move a job to Closed after <input id="closeDays" type="number" min="0" max="365" value="${d}"> days with no news.<button class="pbtn" id="saveClose">Save</button></div>
     <div class="foot" style="margin-top:6px">Counts from the last email, interview or move. 0 means never.</div>
-    ${REAL?`<div class="lbl" id="remSec">Reminders</div>${remSettings()}`:''}
+    ${REAL&&fon('reminders')?`<div class="lbl" id="remSec">Reminders</div>${remSettings()}`:''}
     ${REAL?`<div class="lbl">Credits</div><div id="credits"><div class="t2">Loading…</div></div>`:''}
     ${REAL?`<div class="lbl">Agent</div>
       <div class="logh"><div class="t2">Show a small pop-up when the Agent changes something on another page.</div>
