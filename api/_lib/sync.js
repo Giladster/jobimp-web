@@ -60,7 +60,7 @@ async function applyEvent(user, ev, jobs) {
   const at = ev.kind === 'scheduled' || ev.kind === 'invited' ? fromLocal(ev.interview_at, tz) : null;
   const day = isoDay(ev.date, tz), lab = label(ev.date, tz);
   const note = (ev.note || '').trim().slice(0, 60) || 'Update';
-  const meta = { s: ev.src, id: ev.extId }; if (ev.nfiles) meta.f = ev.nfiles;
+  const meta = { s: ev.src, id: ev.extId }; if (ev.nfiles) meta.f = ev.nfiles; if (ev.spam) meta.sp = 1;
   if (ev.step) meta.t = ev.step === 'none' ? '-' : ev.step; // hiring stage, for the step line
   let j = (ev.jobId && jobs.find(x => x.id === ev.jobId)) || findJob(jobs, ev.company, ev.role);
   const mine = ev.sent || SENT_KINDS.includes(ev.kind);
@@ -165,10 +165,13 @@ async function autoClose(user) {
 
 /* ---------- Gmail ---------- */
 const JOBBY = /(application|applying|applied|interview|candidate|candidacy|position|role|recruit|hiring|talent|career|opportunit|assignment|home task|offer|thank you for your interest|unfortunately|next steps|move forward|ראיון|מועמד|משרה|תפקיד|קורות חיים|גיוס)/i;
-const SKIP_LABELS = ['SPAM', 'TRASH', 'DRAFT', 'CHAT', 'CATEGORY_PROMOTIONS'];
+// Spam is read too (Gilad, 2026-12-17): job emails sometimes land there. Steps from spam get a "From spam" tag.
+const SKIP_LABELS = ['TRASH', 'DRAFT', 'CHAT', 'CATEGORY_PROMOTIONS'];
 const SENT_SEARCH = 'in:sent -in:chats';
 const SKIP_FROM = /jobalerts-noreply@linkedin|jobs-listings@|newsletter|digest@/i;
-const SEARCH = '-in:sent -in:chats -category:promotions -category:social (application OR applying OR applied OR interview OR candidate OR position OR recruiter OR recruiting OR "thank you for your interest" OR unfortunately OR "next steps" OR assignment OR offer OR ראיון OR מועמדות OR משרה)';
+const WORDS = '(application OR applying OR applied OR interview OR candidate OR position OR recruiter OR recruiting OR "thank you for your interest" OR unfortunately OR "next steps" OR assignment OR offer OR ראיון OR מועמדות OR משרה)';
+const SEARCH = '-in:sent -in:chats -category:promotions -category:social ' + WORDS;
+const SPAM_SEARCH = 'in:spam ' + WORDS;
 
 async function claim(user, src, ids) {
   if (!ids.length) return [];
@@ -266,7 +269,7 @@ async function processMessages(user, ids, matched) {
       ? threads.has(m.threadId) || hits(m.to + ' ' + m.cc)
       : !SKIP_FROM.test(m.from) && (matched?.has(m.id) || threads.has(m.threadId) || hits(m.from) || JOBBY.test(m.subject))));
     const msgs = (await pool(keep, 5, m => getMessage(user, m.id).catch(e => (e.status === 404 ? null : Promise.reject(e))))).filter(Boolean);
-    const items = msgs.map(m => ({ type: 'email', src: 'gmail', sent: isSent(m), extId: m.id, threadId: m.threadId, date: m.at, from: m.from, to: m.to, cc: m.cc, subject: m.subject, text: m.text,
+    const items = msgs.map(m => ({ type: 'email', src: 'gmail', sent: isSent(m), spam: m.labels.includes('SPAM'), extId: m.id, threadId: m.threadId, date: m.at, from: m.from, to: m.to, cc: m.cc, subject: m.subject, text: m.text,
       files: m.files.map(f => f.name).join(', '), nfiles: m.files.length }));
     return await classifyAndApply(user, items);
   } catch (e) { await unclaim(user, 'gmail', mine); throw e; }
@@ -326,13 +329,21 @@ async function importStepLocked(user) {
     const ids = (list.messages || []).map(m => m.id);
     st.jobs += await processMessages(user, ids, new Set(ids)); st.n += ids.length;
     st.page = list.nextPageToken || null; if (!st.page) st.phase = 'sent';
+  } else if (st.phase === 'spam') {
+    // Job emails Gmail put in spam. Also run once for users who synced before spam was read (st.only).
+    const after = Math.floor(from.getTime() / 1000);
+    const p = new URLSearchParams({ q: `after:${after} ${SPAM_SEARCH}`, maxResults: '20' }); if (st.page) p.set('pageToken', st.page);
+    const list = await gapi(user, `${GM}/messages?${p}`);
+    const ids = (list.messages || []).map(m => m.id);
+    st.jobs += await processMessages(user, ids, new Set(ids)); st.n += ids.length;
+    st.page = list.nextPageToken || null; if (!st.page) st.phase = st.only ? 'done' : 'cal';
   } else if (st.phase === 'sent') {
     const after = Math.floor(from.getTime() / 1000);
     const p = new URLSearchParams({ q: `after:${after} ${SENT_SEARCH}`, maxResults: '25' }); if (st.page) p.set('pageToken', st.page);
     const list = await gapi(user, `${GM}/messages?${p}`);
     const ids = (list.messages || []).map(m => m.id);
     st.jobs += await processMessages(user, ids); st.n += ids.length;
-    st.page = list.nextPageToken || null; if (!st.page) st.phase = 'cal';
+    st.page = list.nextPageToken || null; if (!st.page) st.phase = 'spam';
   } else if (st.phase === 'cal') {
     const p = new URLSearchParams({ timeMin: from.toISOString(), timeMax: new Date(Date.now() + 120 * 864e5).toISOString(), singleEvents: 'true', maxResults: '250' });
     if (st.page) p.set('pageToken', st.page);
@@ -386,7 +397,7 @@ async function catchUpOnce(user, historyHint) {
     if (gone) {
       // History too old: search recent mail instead.
       const since = Math.floor((user.last_sync ? new Date(user.last_sync).getTime() - 864e5 : Date.now() - 7 * 864e5) / 1000);
-      for (const qq of [SEARCH, SENT_SEARCH]) {
+      for (const qq of [SEARCH, SENT_SEARCH, SPAM_SEARCH]) {
         const list = await gapi(user, `${GM}/messages?${new URLSearchParams({ q: `after:${since} ${qq}`, maxResults: '50' })}`);
         (list.messages || []).forEach(m => ids.push(m.id));
       }
@@ -396,8 +407,10 @@ async function catchUpOnce(user, historyHint) {
     const matched = new Set();
     if (ids.length) {
       const since = Math.floor((user.last_sync ? new Date(user.last_sync).getTime() - 864e5 : Date.now() - 7 * 864e5) / 1000);
-      const list = await gapi(user, `${GM}/messages?${new URLSearchParams({ q: `after:${since} ${SEARCH}`, maxResults: '100' })}`);
-      (list.messages || []).forEach(m => matched.add(m.id));
+      for (const qq of [SEARCH, SPAM_SEARCH]) {
+        const list = await gapi(user, `${GM}/messages?${new URLSearchParams({ q: `after:${since} ${qq}`, maxResults: '100' })}`);
+        (list.messages || []).forEach(m => matched.add(m.id));
+      }
     }
     n += await processMessages(user, ids, matched);
     await q(`update users set gmail_history=$2 where id=$1 and (gmail_history is null or gmail_history::numeric < $2::numeric)`, [user.id, latest]);
@@ -420,8 +433,8 @@ async function startWatches(user, base) {
   const out = { gmail: false, calendar: false };
   if (process.env.GOOGLE_PUBSUB_TOPIC) {
     try {
-      const w = await gapi(user, `${GM}/watch`, { method: 'POST', json: { topicName: process.env.GOOGLE_PUBSUB_TOPIC, labelIds: ['INBOX', 'SENT'], labelFilterBehavior: 'include' } });
-      await q(`update users set gmail_watch_exp=$2, gmail_history=coalesce(gmail_history,$3), watch_v=2 where id=$1`, [user.id, +w.expiration, String(w.historyId)]);
+      const w = await gapi(user, `${GM}/watch`, { method: 'POST', json: { topicName: process.env.GOOGLE_PUBSUB_TOPIC, labelIds: ['INBOX', 'SENT', 'SPAM'], labelFilterBehavior: 'include' } });
+      await q(`update users set gmail_watch_exp=$2, gmail_history=coalesce(gmail_history,$3), watch_v=3 where id=$1`, [user.id, +w.expiration, String(w.historyId)]);
       out.gmail = true;
     } catch (e) { console.error('gmail watch failed', e.message); }
   }
