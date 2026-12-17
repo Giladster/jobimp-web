@@ -5,11 +5,11 @@ const { q, err } = require('./db');
 const { encrypt, decrypt } = require('./auth');
 const O = require('./obs');
 
-const SCOPES = [
-  'openid', 'email', 'profile',
-  'https://www.googleapis.com/auth/gmail.readonly',
-  'https://www.googleapis.com/auth/calendar.readonly',
-];
+// Sign-in asks only for name + email. Gmail + Calendar (read only) are asked for
+// later, only when the user taps "Sync" (Gilad, 2026-12-14: no reading without that tap).
+const BASIC = ['openid', 'email', 'profile'];
+const MAIL = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/calendar.readonly'];
+const SCOPES = [...BASIC, ...MAIL];
 
 function configured() { return !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.CRON_SECRET); }
 
@@ -19,10 +19,13 @@ function baseUrl(req) {
   return `${proto}://${host}`;
 }
 
-function authUrl(redirectUri, state) {
-  const p = new URLSearchParams({
+function authUrl(redirectUri, state, sync) {
+  const p = new URLSearchParams(sync ? {
     client_id: process.env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri, response_type: 'code',
     scope: SCOPES.join(' '), access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', state,
+  } : {
+    client_id: process.env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri, response_type: 'code',
+    scope: BASIC.join(' '), prompt: 'select_account', state,
   });
   return 'https://accounts.google.com/o/oauth2/v2/auth?' + p;
 }
@@ -43,7 +46,8 @@ async function tokenCall(params) {
 async function exchangeCode(code, redirectUri) {
   const d = await tokenCall({ code, redirect_uri: redirectUri, grant_type: 'authorization_code' });
   const payload = JSON.parse(Buffer.from(String(d.id_token).split('.')[1], 'base64url').toString('utf8'));
-  return { refresh: d.refresh_token || null, access: d.access_token, exp: Date.now() + (d.expires_in - 60) * 1000, sub: payload.sub, email: payload.email, verified: payload.email_verified === true || payload.email_verified === 'true', name: payload.given_name || payload.name || '' };
+  const granted = String(d.scope || '').split(' ');
+  return { hasMail: MAIL.every(x => granted.includes(x)), refresh: d.refresh_token || null, access: d.access_token, exp: Date.now() + (d.expires_in - 60) * 1000, sub: payload.sub, email: payload.email, verified: payload.email_verified === true || payload.email_verified === 'true', name: payload.given_name || payload.name || '' };
 }
 
 const cache = new Map(); // userId -> {access, exp}

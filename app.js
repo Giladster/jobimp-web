@@ -609,7 +609,7 @@ function stepsBox(j){
     +(end?`<div class="sdw"><div class="sd ${end.cls} endm"><span class="ln"><i class="g"></i><span class="d"></span><i></i></span><span class="n">${esc(end.name)}</span><small></small></div></div>`:'');
   const cols=[...g.map(()=>'minmax(96px,1fr)'),'64px',...(end?['minmax(96px,1fr)']:[])].join(' ');
   // Emails and invites behind each step. Closed at first; tapping a step shows just that step's.
-  const row=e=>{const t=e.t,tap=stepTap(t[1],t[2]);return`<div class="sdi"><span class="d">${esc(t[0])}</span><span class="x">${esc(t[1])}${t[2]?.f?`<span class="clip">${I(IC_CLIP)}</span>`:''}</span>${tap?`<button class="link" data-step="${e.k}">${t[2]?.s==='calendar'?'Invite':'Email'} ›</button>`:''}<button class="sbtn xs" data-edstep="${e.k}" title="Edit" aria-label="Edit this item">${I(IC_EDIT)}</button></div>`};
+  const row=e=>{const t=e.t,tap=stepTap(t[1],t[2]);return`<div class="sdi"><span class="d">${esc(t[0])}</span><span class="x">${esc(t[1])}${t[2]?.f?`<span class="clip">${I(IC_CLIP)}</span>`:''}${t[2]?.sp?`<span class="sptag" title="Job offers sometimes land in spam. We caught this one for you.">From spam</span>`:''}</span>${tap?`<button class="link" data-step="${e.k}">${t[2]?.s==='calendar'?'Invite':'Email'} ›</button>`:''}<button class="sbtn xs" data-edstep="${e.k}" title="Edit" aria-label="Edit this item">${I(IC_EDIT)}</button></div>`};
   const grp=(x,i)=>`<div class="sdg${i===stepSel.i&&stepList==='all'?' on':''}" id="sdg${i}"><div class="sdh"><b>${esc(x.name)}</b><span>${esc(x.date)}</span></div>${x.items.map(row).join('')}</div>`;
   const total=g.reduce((a,x)=>a+x.items.length,0),one=stepList==='one'&&g[stepSel.i];
   const det=!g.length?`<div class="sdh"><span>No steps yet. They appear as emails and invites come in, or tap + to add one.</span></div>`
@@ -1326,12 +1326,12 @@ function askDelete(){
     }catch(x){$('#delErr').textContent=x.message||'Could not delete. Try again.';g.disabled=false}};
 }
 (async function autoLogin(){
-  const msg={connected:'',denied:'Google sign-in was canceled.',failed:'Google sign-in did not work. Try again.',taken:'That Google account is already used by another JobImp account.',off:'Google sign-in is not set up yet.'};
+  const msg={connected:'',signedin:'',nomail:'To sync, tick both Gmail and Calendar on the Google screen.',denied:'Google sign-in was canceled.',failed:'Google sign-in did not work. Try again.',taken:'That Google account is already used by another JobImp account.',off:'Google sign-in is not set up yet.'};
   const gq=new URLSearchParams(location.search).get('google');if(gq)history.replaceState(null,'',location.pathname);
   let me=null;try{const d=await api('/api/login');me=d.user;GOOGLE_ON=!!d.google;setFeat(d);if(d.viewing&&me)showViewBar(me)}catch{}
   if(gq&&msg[gq])toast(msg[gq]);
   try{
-    if(me){await openReal();if(gq==='connected')toast('Gmail connected. Reading your job emails…');return}
+    if(me){await openReal();if(gq==='connected')toast('Synced. Reading your job emails…');else if(gq==='signedin'||gq==='nomail')askSync();return}
     const acc=store.get('jobimp-account');
     if(acc==='demo'){loadDemo();startApp();return}
   }catch(x){if(x.status===401)signOut()}
@@ -1362,10 +1362,19 @@ function renderGoogle(){
   el.hidden=false;
   if(!GOOGLE.available){el.innerHTML=`<span class="gdot off"></span>Gmail not linked yet`;return}
   el.classList.toggle('cta',!GOOGLE.connected);
-  if(!GOOGLE.connected){el.innerHTML=`<a class="glink" href="/api/google?start=1">Sync Gmail &amp; Calendar</a>`;return}
+  if(!GOOGLE.connected){el.innerHTML=`<a class="glink" href="/api/google?start=1&amp;sync=1">Sync Gmail &amp; Calendar</a>`;return}
   if(GOOGLE.ai===false){el.innerHTML=`<span class="gdot off"></span>Gmail linked · waiting for AI key`;el.title=`Read only: ${GOOGLE.email||''}`;return}
   el.innerHTML=importing||GOOGLE.importing?`<span class="gdot busy"></span>Reading your Gmail…`:`<span class="gdot"></span>Gmail live · ${esc(agoMin(GOOGLE.lastSync)||'waiting')}`;
   el.title=`Read only: ${GOOGLE.email||''}`;
+}
+// Asked after Google sign-in. Nothing is read until the user taps Sync.
+function askSync(){
+  if(!REAL||!GOOGLE.available||GOOGLE.connected)return;
+  openModal('Sync Gmail + Calendar',`<div class="t2">We only look at job emails and invites, to track your jobs for you.</div>
+    <div class="t2" style="margin-top:8px">Read only: we can't send, delete or change anything.</div>
+    <div class="t2" style="margin-top:8px">We don't save your emails.</div>
+    <div style="margin-top:16px;display:flex;gap:10px;align-items:center"><a class="pbtn pri" href="/api/google?start=1&amp;sync=1" style="text-decoration:none">Sync</a><button class="link" id="syncLater">Not now</button></div>`);
+  $('#syncLater').onclick=closeModal;
 }
 async function runImport(){
   if(importing)return;importing=true;renderGoogle();

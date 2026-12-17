@@ -80,10 +80,12 @@ module.exports = A.handle(async (req, res) => {
       // A rejection always wins over "no news", for old and new jobs alike.
       try { await S.rejectWins(user); } catch (e) { console.error('reject rule failed', e.message); }
       try { await S.autoClose(user); } catch (e) { console.error('auto close failed', e.message); }
-      // Older Gmail pings covered the Inbox only: switch them to Inbox + Sent once.
-      if (user.refresh_enc && user.watch_v < 2) {
+      // Older Gmail pings covered fewer folders: switch them to Inbox + Sent + Spam once.
+      // 2026-12-17: pings now cover Spam too, and spam from the last 6 months is read once.
+      if (user.refresh_enc && user.watch_v < 3) {
         try { await S.startWatches(user, user.push_base || G.baseUrl(req)); } catch (e) { console.error('watch upgrade failed', e.message); }
-        await q('update users set watch_v=2 where id=$1', [user.id]); // try once; the daily renewal covers a failure
+        await q('update users set watch_v=3 where id=$1', [user.id]); // try once; the daily renewal covers a failure
+        if (!user.import_state) { await q(`update users set import_state='{"phase":"spam","n":0,"jobs":0,"only":true}'::jsonb where id=$1 and import_state is null`, [user.id]); user.import_state = { phase: 'spam', n: 0, jobs: 0, only: true }; }
       }
       // One time: a job the company already answered (an HR call, test, interview...) is In process, not Applied.
       if (user.reread_v === 3 && !user.import_state) {

@@ -20,8 +20,10 @@ async function connect(req, res) {
   if (qy.start) {
     // next: where to go after sign-in (only our own admin sign-in page).
     const next = /^\/api\/admin-sso\?back=/.test(String(qy.next || '')) ? String(qy.next) : '';
-    const state = A.signValue({ u: A.sessionUser(req) || '', n: crypto.randomBytes(8).toString('hex'), t: Date.now(), ...(next ? { next } : {}) });
-    return to(G.authUrl(redirect, state));
+    // sync=1: the user tapped "Sync Gmail + Calendar". Otherwise: plain sign-in (name + email only).
+    const sync = !!qy.sync;
+    const state = A.signValue({ u: A.sessionUser(req) || '', n: crypto.randomBytes(8).toString('hex'), t: Date.now(), ...(sync ? { s: 1 } : {}), ...(next ? { next } : {}) });
+    return to(G.authUrl(redirect, state, sync));
   }
   if (qy.error) return to('/?google=denied');
   const st = A.readValue(qy.state);
@@ -46,6 +48,15 @@ async function connect(req, res) {
     await q(`insert into users (id, name) values ($1, $2) on conflict do nothing`, [uid, g.name || (g.email || '').split('@')[0]]);
     O.log('info', 'signup', `New user signed up with Google: ${g.email}`, { email: g.email }, uid);
   }
+  if (!st.s) {
+    // Plain sign-in: no Gmail or Calendar access asked, nothing is read.
+    await q('update users set google_sub=coalesce(google_sub, $2), google_email=coalesce(google_email, $3) where id=$1', [uid, g.sub, g.email]);
+    O.log('info', 'google', `Signed in with Google: ${g.email}`, { email: g.email }, uid);
+    A.setSession(res, uid, true);
+    return to(st.next || '/?google=signedin');
+  }
+  // Sync: the user must tick both Gmail and Calendar on Google's screen.
+  if (!g.hasMail) return to('/?google=nomail');
   const { rows: cur } = await q('select * from users where id=$1', [uid]);
   const u = cur[0];
   const refresh = g.refresh ? A.encrypt(g.refresh) : u.refresh_enc;
